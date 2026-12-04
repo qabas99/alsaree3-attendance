@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-11-28.11">
+<meta name="app-build" content="2026-11-28.12">
 <script>
 /* ===== تفضيلات المستخدم تُحفظ بـ Supabase (جدول user_preferences) =====
    كل مفتاح من القائمة أدناه يُنسخ تلقائياً لقاعدة البيانات عند تغييره، ويُسترجع عند تسجيل الدخول من أي جهاز. */
@@ -4408,6 +4408,21 @@ function playWelcomeVoice(fullName){
 if('speechSynthesis' in window){ try{ window.speechSynthesis.getVoices(); window.speechSynthesis.onvoiceschanged=()=>{}; }catch(e){} }
 document.addEventListener('DOMContentLoaded',updateVoiceButton);
 
+const RETURN_REQ_NOTE='🔁 طلب عودة للحضور بعد الانصراف';
+async function requestReturnToWork(employee){
+ try{
+  const since=new Date(Date.now()-12*3600*1000).toISOString();
+  const {data:ex}=await supabaseClient.from('permission_requests').select('id,status,note,created_at')
+   .eq('employee_id',employee.id).eq('status','pending').gte('created_at',since).limit(10);
+  if((ex||[]).some(r=>String(r.note||'').startsWith('🔁 طلب عودة للحضور'))){ showToast('طلب العودة للحضور بانتظار موافقة الإدارة'); return; }
+  if(!confirm('تم تسجيل انصرافك اليوم، ولا يمكنك إعادة الحضور بنفسك.\nهل تريد إرسال طلب للإدارة لإعادة تسجيل حضورك؟')) return;
+  const {data:nr,error:ne}=await supabaseClient.from('permission_requests')
+   .insert({employee_id:employee.id,employee_name:employee.name,request_type:'إذن شخصي',note:RETURN_REQ_NOTE,status:'pending',created_by:currentUser.id}).select().single();
+  if(ne){ console.error('return request',ne); showToast('تعذر إرسال طلب العودة'); return; }
+  permissionRequests.unshift(nr); try{renderPermissionRequests();}catch(_){}
+  showToast('تم إرسال طلب العودة للحضور للإدارة');
+ }catch(e){ console.error(e); showToast('تعذر إرسال طلب العودة'); }
+}
 async function checkIn(employeeId){
  const key='checkin:'+employeeId; if(!beginAction(key)) return;
  try{
@@ -4418,8 +4433,12 @@ async function checkIn(employeeId){
   if(currentProfile?.role === 'employee'){
    const employee=employeesList.find(e=>Number(e.id)===Number(employeeId));
    if(!employee){ showToast('تعذر تحميل بيانات الموظف، حدّث الصفحة ثم حاول مرة ثانية'); return; }
-   const {data,error}=await employeeCheckInSecure();
-   if(error){ showToast(error.message||'تعذر تسجيل الحضور'); return; }
+const {data,error}=await employeeCheckInSecure();
+    if(error){
+     const em=String(error.message||'');
+     if(/تواصل مع الإدارة|تم تسجيل انصرافك/.test(em)){ await requestReturnToWork(employee); return; }
+     showToast(em||'تعذر تسجيل الحضور'); return;
+    }
    renderTable(); updateStats();
    writeActivity(employeeId,employee.name,'تسجيل حضور',null,'بدأ وقت العمل الفعلي').catch(()=>{});
    showToast('تم تسجيل الحضور وبدأ وقت العمل الفعلي');
@@ -6752,6 +6771,11 @@ async function updatePermissionRequest(id,status){
  renderTable();
  updateStats();
  writeManagementLog(status==='approved'?'الموافقة على إذن':'رفض إذن',r.employee_id,r.employee_name,r.request_type).catch(()=>{});
+if(status==='approved' && String(r.note||'').startsWith('🔁 طلب عودة للحضور')){
+  try{ await checkIn(Number(r.employee_id)); }
+  catch(e){ console.warn('return check-in',e); showToast('تمت الموافقة، لكن تعذر تسجيل الحضور تلقائياً. سجّله يدوياً من الجدول.'); }
+  return;
+ }
  showToast(status==='approved'?'تمت الموافقة على الإذن':'تم رفض الإذن');
 }
 
