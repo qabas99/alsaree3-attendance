@@ -3,7 +3,43 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-11-28.4">
+<meta name="app-build" content="2026-11-28.11">
+<script>
+/* ===== تفضيلات المستخدم تُحفظ بـ Supabase (جدول user_preferences) =====
+   كل مفتاح من القائمة أدناه يُنسخ تلقائياً لقاعدة البيانات عند تغييره، ويُسترجع عند تسجيل الدخول من أي جهاز. */
+(function(){
+ const KEYS=['displayMode','attendance_theme','attendance_language','welcomeVoice','weeklySummaryBgColor','leave_log_hidden','late_orders_list_hidden','late_quick_rest_hidden','u_mute','sp_list_hidden','u_zoom','x_home','activityLogHidden'];
+ const SET=new Set(KEYS),oSet=Storage.prototype.setItem,oRem=Storage.prototype.removeItem;
+ let hydrated=false,failed=false,timer=null;
+ function snapshot(){const o={};KEYS.forEach(k=>{try{const v=localStorage.getItem(k);if(v!==null)o[k]=v;}catch(_){}});return o;}
+ async function flush(){
+  timer=null;
+  if(!hydrated||failed) return;
+  try{
+   if(typeof supabaseClient==='undefined'||!currentUser) return;
+   const {error}=await supabaseClient.from('user_preferences').upsert({user_id:currentUser.id,prefs:snapshot(),updated_at:new Date().toISOString()});
+   if(error) console.warn('prefs save',error);
+  }catch(e){console.warn('prefs save',e);}
+ }
+ function schedule(){if(timer)clearTimeout(timer);timer=setTimeout(flush,1500);}
+ Storage.prototype.setItem=function(k,v){oSet.call(this,k,v);if(this===localStorage&&SET.has(k))schedule();};
+ Storage.prototype.removeItem=function(k){oRem.call(this,k);if(this===localStorage&&SET.has(k))schedule();};
+ window.loadUserPrefs=async function(){
+  if(hydrated||failed) return;
+  try{
+   if(typeof supabaseClient==='undefined'||!currentUser) return;
+   const {data,error}=await supabaseClient.from('user_preferences').select('prefs').eq('user_id',currentUser.id).maybeSingle();
+   if(error) throw error;
+   hydrated=true;
+   if(data&&data.prefs){
+    let changed=false;
+    KEYS.forEach(k=>{if(k in data.prefs){const cur=localStorage.getItem(k),nv=String(data.prefs[k]);if(cur!==nv){oSet.call(localStorage,k,nv);changed=true;}}});
+    if(changed&&sessionStorage.getItem('__prefs_applied')!==String(currentUser.id)){sessionStorage.setItem('__prefs_applied',String(currentUser.id));location.reload();return;}
+   }else schedule();   /* أول مرة: ارفع قيم هذا الجهاز كنقطة بداية */
+  }catch(e){console.warn('user prefs',e);failed=true;}
+ };
+})();
+</script>
 <title>نظام الحضور والاستراحات</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 
@@ -1830,6 +1866,12 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
 .bl-item button{padding:4px 8px;font-size:13px;border-radius:8px;background:rgba(239,68,68,.15);color:#ef4444;box-shadow:none}
 .bl-empty{padding:10px;border-radius:12px;background:rgba(34,197,94,.12);color:#22c55e;font-weight:700;text-align:center;grid-column:1/-1}
 .bl-form{display:grid;grid-template-columns:1.2fr 1.6fr auto;gap:8px;margin-top:10px}
+.set-sec{border:1px solid #33445f;border-radius:14px;margin:12px 0;background:rgba(37,99,235,.05)}
+.set-sec>summary{cursor:pointer;padding:12px 14px;font-weight:800;font-size:15px;list-style:none}
+.set-sec>summary::-webkit-details-marker{display:none}
+.set-sec>summary::after{content:'▾';float:left;opacity:.7;transition:transform .2s}
+.set-sec[open]>summary::after{transform:rotate(180deg)}
+.set-body{padding:4px 14px 14px;display:grid;gap:10px}
 .rw-box{display:grid;gap:10px;padding:14px;margin:8px 0 16px;border:1px solid #33445f;border-radius:14px;background:rgba(37,99,235,.06)}
 .rw-switch{display:flex;align-items:center;gap:10px;font-weight:700;cursor:pointer}
 .rw-switch input{width:20px;height:20px;padding:0}
@@ -2079,11 +2121,7 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
   <div class="dashboard-summary-box" id="warningLadderBox" style="margin:14px 0">
     <h3>⚠️ سلم الإنذارات</h3>
     <div id="warningLadderBody" class="muted">جارٍ الحساب...</div>
-    <details style="margin-top:10px">
-     <summary>⚙️ إعداد القواعد</summary>
-     <div id="warningRulesBody" style="margin:8px 0"></div>
-     <button class="btn-green" onclick="addWarningRule()">+ قاعدة جديدة</button>
-    </details>
+    <button type="button" class="btn-dark" style="margin-top:10px" onclick="openSettingsTab()">⚙️ تعديل قواعد الإنذارات (من الإعدادات)</button>
    </div>
 
    <div class="dashboard-chart-box">
@@ -2384,18 +2422,6 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
 
  <section class="card management-section employee-hidden" id="incentiveCard">
    <h2>⭐ التحفيز والاعتراضات والتقارير</h2>
-   <h3>⚙️ التحكم بالمكافآت التلقائية</h3>
-   <div class="rw-box">
-    <label class="rw-switch"><input type="checkbox" id="rwEnabled" onchange="rewardStatusText()"> <span>تفعيل المكافآت التلقائية</span></label>
-    <span id="rwState"></span>
-    <div class="rw-grid">
-     <label>نقاط «أسبوع بدون تجاوز استراحة»<input id="rwWeek" type="number" min="0" max="100" value="5"></label>
-     <label>نقاط «حضور كامل خلال الشهر»<input id="rwMonth" type="number" min="0" max="100" value="10"></label>
-     <label>أعلى درجة ممكنة (السقف)<input id="rwCap" type="number" min="1" max="200" value="100"></label>
-    </div>
-    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveRewardSettings()">💾 حفظ الإعدادات</button><span id="rwMsg" class="muted" style="font-size:12px"></span></div>
-    <small class="muted">الإيقاف يمنع منح مكافآت جديدة فقط، والنقاط الممنوحة سابقاً تبقى. النقاط اليدوية (الشكر) غير متأثرة بالإيقاف لكن الدرجة النهائية لا تتجاوز السقف.</small>
-   </div>
    <h3>شكر / نقاط إيجابية يدوية</h3>
    <div class="actions" style="justify-content:flex-start;flex-wrap:wrap">
     <select id="thanksEmp"></select>
@@ -2517,21 +2543,7 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
    <button class="btn-green" onclick="setEvaluationLast7Days()">آخر 7 أيام</button>
    <button class="btn-green" onclick="setEvaluationThisMonth()">هذا الشهر</button>
   </div>
-  <div class="card management-only" style="margin-top:12px;padding:14px;background:var(--surface2,#f8fafc)" id="evaluationPenaltySettings">
-   <h3 style="margin:0 0 10px">⚙️ خصومات المخالفات القابلة للتعديل</h3>
-   <div class="report-controls" style="grid-template-columns:repeat(4,1fr)">
-    <label>خروج بدون تبليغ <input type="number" id="penaltyUnnotifiedExit" min="0" max="100" value="5"></label>
-    <label>تجاوز الاستراحة <input type="number" id="penaltyBreakOverage" min="0" max="100" value="3"></label>
-    <label>غياب بدون إذن <input type="number" id="penaltyUnauthorizedAbsence" min="0" max="100" value="10"></label>
-    <label>نسيان تسجيل الاستراحة <input type="number" id="penaltyBreakMissing" min="0" max="100" value="2"></label>
-     <label>تدخين قبل مرور ساعة <input type="number" id="penaltySmokingEarly" min="0" max="100" value="2"></label>
-   </div>
-   <div class="actions" style="margin-top:10px;justify-content:flex-start">
-    <button class="btn-purple" onclick="saveEvaluationPenaltySettings()">💾 حفظ الخصومات</button>
-    <span class="muted">القيم تُحفظ في Supabase وتطبق على التقييمات الجديدة.</span>
-   </div>
-  </div>
-  <div class="toolbar management-only" style="margin-top:10px">
+    <div class="toolbar management-only" style="margin-top:10px">
    <select id="violationEmployee"></select>
    <select id="violationType">
     <option value="خروج بدون تبليغ">خروج بدون تبليغ</option>
@@ -2713,6 +2725,91 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
     <tbody id="spBody"><tr><td colspan="8">جارٍ التحميل...</td></tr></tbody>
    </table>
   </div>
+ </section>
+
+ <section class="card management-section employee-hidden" id="settingsCard">
+  <h2>⚙️ الإعدادات</h2>
+  <p class="muted">كل إعدادات النظام بمكان واحد. التغييرات تنحفظ بقاعدة البيانات وتنطبق على كل الأجهزة.</p>
+
+  <details class="set-sec" open>
+   <summary>⏱️ الاستراحات والتدخين</summary>
+   <div class="set-body">
+    <div class="rw-grid">
+     <label>مدة استراحة التدخين (دقيقة)<input id="setBrSmoking" type="number" min="1" max="120"></label>
+     <label>مدة استراحة العشاء (دقيقة)<input id="setBrDinner" type="number" min="1" max="180"></label>
+     <label>مدة الاستراحة الطارئة (دقيقة)<input id="setBrEmergency" type="number" min="1" max="120"></label>
+<label>الفاصل بين استراحتي التدخين (دقيقة)<input id="setSmokeGap" type="number" min="0" max="240"></label>
+     <label>أقصى خصم يومي للموظف (نقطة، 0 = بدون سقف)<input id="setDailyCap" type="number" min="0" max="100"></label>
+    </div>
+<label class="rw-switch"><input type="checkbox" id="setAllowSmoke"> <span>السماح للموظف بتسجيل التدخين قبل مرور الفاصل (يطلع له تنبيه بالخصم ويأكّد)</span></label>
+    <label class="rw-switch"><input type="checkbox" id="setAutoSmoke"> <span>تسجيل مخالفة «تدخين قبل مرور ساعة» تلقائياً (إذا اتسجلت استراحة مبكرة)</span></label>
+    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveSystemSettings()">💾 حفظ إعدادات الاستراحات</button><span id="setMsg" class="muted" style="font-size:12px"></span></div>
+<small class="muted">إذا «السماح» مطفي، الموظف يتمنع قبل انتهاء الفاصل. إذا شغّال، يطلع له تنبيه بالخصم ويضغط تأكيد. الإدارة تكدر تسجلها له دائماً مع تحذير. سقف الخصم اليومي يحدّ مجموع خصومات الموظف باليوم الواحد. المدد الجديدة تنطبق على الاستراحات القادمة فقط، والجارية تكمل بمدتها القديمة. الفاصل يؤثر على «المتبقي لاستراحة التدخين» وعلى المخالفة التلقائية.</small>
+   </div>
+  </details>
+
+<details class="set-sec">
+   <summary>🚪 الحضور والخروج</summary>
+   <div class="set-body">
+<label class="rw-switch"><input type="checkbox" id="setExitApproval"> <span>الخروج يحتاج موافقة الإدارة (الموظف يرسل طلب «إذن خروج» وبعد الموافقة يسجل خروجه)</span></label>
+<div class="rw-grid">
+     <label>ساعة نهاية الشفت (0–23، الافتراضي 2 = الثانية فجراً)<input id="setShiftEnd" type="number" min="0" max="23"></label>
+     <label>ساعة بداية الشفت (0–23، الافتراضي 19 = السابعة مساءً)<input id="setShiftStart" type="number" min="0" max="23"></label>
+    </div>
+    <label class="rw-switch"><input type="checkbox" id="setConfirmOut"> <span>إذا الموافقة مطفية: طلب تأكيد من الموظف قبل الخروج (مع تنبيه خصم «خروج بدون تبليغ»)</span></label>
+    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveSystemSettings()">💾 حفظ</button></div>
+<small class="muted">الخروج بعد نهاية الشفت (من الساعة 2 فجراً إلى قبل بداية الشفت) يتسجل عادي بدون موافقة. هذي الساعات تخص الخروج فقط. يمنع تسجيل الخروج بالخطأ. إذا انسجلت مخالفة بالغلط، تكدر الإدارة تلغيها من سجل المخالفات.</small>
+   </div>
+  </details>
+
+  <details class="set-sec">
+   <summary>🏆 المكافآت التلقائية وسقف الدرجة</summary>
+   <div class="set-body"><div class="rw-box">
+    <label class="rw-switch"><input type="checkbox" id="rwEnabled" onchange="rewardStatusText()"> <span>تفعيل المكافآت التلقائية</span></label>
+    <span id="rwState"></span>
+    <div class="rw-grid">
+     <label>نقاط «أسبوع بدون تجاوز استراحة»<input id="rwWeek" type="number" min="0" max="100" value="5"></label>
+     <label>نقاط «حضور كامل خلال الشهر»<input id="rwMonth" type="number" min="0" max="100" value="10"></label>
+     <label>أعلى درجة ممكنة (السقف)<input id="rwCap" type="number" min="1" max="200" value="100"></label>
+    </div>
+    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveRewardSettings()">💾 حفظ الإعدادات</button><span id="rwMsg" class="muted" style="font-size:12px"></span></div>
+    <small class="muted">الإيقاف يمنع منح مكافآت جديدة فقط، والنقاط الممنوحة سابقاً تبقى. النقاط اليدوية (الشكر) غير متأثرة بالإيقاف لكن الدرجة النهائية لا تتجاوز السقف.</small>
+   </div></div>
+  </details>
+
+  <details class="set-sec">
+   <summary>📉 نقاط خصم المخالفات</summary>
+   <div class="set-body"><div style="margin:0" id="evaluationPenaltySettings">
+   
+   <div class="report-controls" style="grid-template-columns:repeat(4,1fr)">
+    <label>خروج بدون تبليغ <input type="number" id="penaltyUnnotifiedExit" min="0" max="100" value="5"></label>
+    <label>تجاوز الاستراحة <input type="number" id="penaltyBreakOverage" min="0" max="100" value="3"></label>
+    <label>غياب بدون إذن <input type="number" id="penaltyUnauthorizedAbsence" min="0" max="100" value="10"></label>
+    <label>نسيان تسجيل الاستراحة <input type="number" id="penaltyBreakMissing" min="0" max="100" value="2"></label>
+     <label>تدخين قبل مرور ساعة <input type="number" id="penaltySmokingEarly" min="0" max="100" value="2"></label>
+   </div>
+   <div class="actions" style="margin-top:10px;justify-content:flex-start">
+    <button class="btn-purple" onclick="saveEvaluationPenaltySettings()">💾 حفظ الخصومات</button>
+    <span class="muted">القيم تُحفظ في Supabase وتطبق على التقييمات الجديدة.</span>
+   </div>
+  </div>
+</div>
+  </details>
+
+  <details class="set-sec">
+   <summary>⚠️ قواعد سلم الإنذارات</summary>
+   <div class="set-body"><div id="warningRulesBody" style="margin:8px 0"></div><button class="btn-green" onclick="addWarningRule()">+ قاعدة جديدة</button></div>
+  </details>
+
+  <details class="set-sec">
+   <summary>ℹ️ إعدادات موجودة بأماكنها</summary>
+   <div class="set-body muted" style="line-height:1.9">
+    • <b>القائمة السوداء للكباتن:</b> قسم «الطلبات المكفولة».<br>
+    • <b>تنبيه تكرار الطلبات المتأخرة:</b> أعلى قسم «سجل الطلبات المتأخرة».<br>
+    • <b>روابط الشيتات:</b> محفوظة بقاعدة البيانات (ملف sheets_config.sql).<br>
+    • <b>رقم النسخة للتحديث التلقائي:</b> السطر 6 من ملف الصفحة (app-build).
+   </div>
+  </details>
  </section>
 
  <!-- ===== حاسبة تعديل سعر الطلب ===== -->
@@ -3112,6 +3209,7 @@ let currentLang =
    RULES
 ========================================================= */
 
+const SYS_SET={smokingGap:60,autoSmokingViolation:true,allowEarlySmoking:false,dailyDeductionCap:0,confirmCheckout:true,exitNeedsApproval:true,shiftStartHour:19,shiftEndHour:2};
 const BREAK_RULES = {
 
  smoking:{
@@ -3652,7 +3750,9 @@ async function loadAllData(options={}){
   try{await loadRewardCfg();currentEvaluationPositive=filterPositiveForShift(await loadPositivePoints(shiftRange.from,shiftRange.to),shiftRange);}catch(e){currentEvaluationPositive=[];}
   await loadCancelledOverageBreaks(shiftRange.from,shiftRange.to);
  }catch(e){console.warn('Evaluation score refresh:',e);}
- try{loadSheetsConfig();}catch(e){} populateEmployeeSelects(); renderTable(); updateStats(); renderPermissionRequests(); try{renderLeaveSection();}catch(e){console.warn(e);} renderBestEmployee().catch(()=>{}); renderWarningLadder().catch(()=>{}); renderIncentiveCard().catch(()=>{}); renderMyEvaluation().catch(()=>{}); awardAutoPoints().catch(()=>{});
+ try{loadSheetsConfig();}catch(e){}
+try{loadSystemSettings();}catch(e){}
+ try{loadUserPrefs();}catch(e){} populateEmployeeSelects(); renderTable(); updateStats(); renderPermissionRequests(); try{renderLeaveSection();}catch(e){console.warn(e);} renderBestEmployee().catch(()=>{}); renderWarningLadder().catch(()=>{}); renderIncentiveCard().catch(()=>{}); renderMyEvaluation().catch(()=>{}); awardAutoPoints().catch(()=>{});
  if(document.getElementById('employeeEvaluationSection')){ fillEvaluationEmployees(); }
  if(isAdmin() && options.accounts) loadAccountProfiles();
 }
@@ -4403,8 +4503,32 @@ async function checkOut(employeeId){
    const employee=employeesList.find(e=>Number(e.id)===Number(employeeId));
    if(!employee) return;
    const active=getActiveBreak(employeeId);
-   if(active){ showToast('يجب إنهاء الاستراحة أولاً'); return; }
-   const {data,error}=await employeeCheckOutSecure();
+if(active){ showToast('يجب إنهاء الاستراحة أولاً'); return; }
+if(isShiftEndWindow()){
+     /* خروج عادي بعد نهاية الشفت: بدون طلب موافقة وبدون تأكيد */
+    }else if(SYS_SET.exitNeedsApproval){
+     /* الخروج يتطلب موافقة: إما موافقة سارية منذ آخر تسجيل حضور، أو يُرسل طلب للإدارة */
+     const {data:reqs,error:reqErr}=await supabaseClient.from('permission_requests').select('*')
+      .eq('employee_id',employeeId).eq('request_type','إذن خروج').order('created_at',{ascending:false}).limit(5);
+     if(reqErr){console.error('exit requests',reqErr);showToast('تعذر التحقق من طلب الخروج');return;}
+     const att=getAttendance(employeeId),since=att&&att.check_in?Date.parse(att.check_in):0;
+     const approved=(reqs||[]).find(r=>r.status==='approved'&&Date.parse(r.decided_at||r.created_at)>=since);
+     if(!approved){
+      const pend=(reqs||[]).find(r=>(r.status||'pending')==='pending'&&Date.parse(r.created_at)>=since);
+      if(pend){showToast('طلب الخروج بانتظار موافقة الإدارة. اضغط تسجيل الخروج بعد الموافقة.');return;}
+      const {data:nr,error:ne}=await supabaseClient.from('permission_requests')
+       .insert({employee_id:employee.id,employee_name:employee.name,request_type:'إذن خروج',note:'طلب تسجيل خروج',status:'pending',created_by:currentUser.id}).select().single();
+      if(ne){console.error('exit request',ne);showToast('تعذر إرسال طلب الخروج');return;}
+      permissionRequests.unshift(nr);try{renderPermissionRequests();}catch(_){}
+      showToast('تم إرسال طلب الخروج للإدارة. اضغط تسجيل الخروج بعد الموافقة.');
+      return;
+     }
+    }else if(SYS_SET.confirmCheckout){
+     const pen=Number(evaluationPenalties['خروج بدون تبليغ']??5);
+     const okOut=confirm('⚠️ تأكيد تسجيل الخروج\nسيتوقف وقت عملك الفعلي ويُغلق يومك.\n'+(pen>0?'إذا خرجت بدون إذن خروج معتمد سيُسجَّل عليك «خروج بدون تبليغ» ويُخصم '+pen+' نقاط من تقييمك.\n':'')+'هل تريد تسجيل الخروج؟');
+     if(!okOut) return;
+    }
+    const {data,error}=await employeeCheckOutSecure();
    if(error){ showToast(error.message||'تعذر تسجيل الخروج'); return; }
    renderTable(); updateStats();
    const duration=Math.round(getTodayActualWorkMinutes(employeeId));
@@ -4585,8 +4709,14 @@ async function startBreak(
 
    if(breakType==='smoking'){
      const cooldown=getSmokingCooldown(employeeId);
-     if(cooldown!==null && cooldown>0){
-      showToast(`تنبيه: لم تمر ساعة منذ نهاية التدخينة السابقة. سيُسجل خصم التدخين المبكر (${Number(evaluationPenalties['تدخين قبل مرور ساعة']??2)} نقطة).`);
+if(cooldown!==null && cooldown>0){
+      if(!SYS_SET.allowEarlySmoking){
+       showToast(`لا يمكن بدء استراحة التدخين الآن. باقي ${Math.ceil(cooldown)} دقيقة على انتهاء المهلة.`);
+       return;
+      }
+      const pen=SYS_SET.autoSmokingViolation?Number(evaluationPenalties['تدخين قبل مرور ساعة']??2):0;
+      const goOn=confirm('⚠️ تنبيه\nلم تمر '+SYS_SET.smokingGap+' دقيقة على نهاية تدخينتك السابقة (باقي '+Math.ceil(cooldown)+' دقيقة).\n'+(pen>0?'إذا تابعت سيُخصم '+pen+' نقطة من نقاطك وتقييمك.':'سيُسجَّل الأمر في سجلك.')+'\nهل تريد المتابعة؟');
+      if(!goOn) return;
      }
     }
 
@@ -5001,7 +5131,7 @@ function getSmokingCooldown(employeeId){
 
  return Math.max(
   0,
-  60-elapsed
+  SYS_SET.smokingGap-elapsed
  );
 
 }
@@ -7345,6 +7475,65 @@ async function renderWarningLadder(force){
 /* ===== التحفيز: نقاط إيجابية + تقييمي + اعتراضات + تقارير PDF ===== */
 const REWARD_CFG={enabled:true,weekPoints:5,monthPoints:10,cap:100};
 let __rewardCfgAt=0;
+/* ===== إعدادات النظام (app_settings: system_settings) ===== */
+let __sysAt=0;
+function applySystemSettings(v){
+ if(!v||typeof v!=='object') return;
+ const n=(x,min,max,def)=>{x=Number(x);return isFinite(x)?Math.max(min,Math.min(max,Math.round(x))):def;};
+ const bm=v.breakMinutes||{};
+ if(BREAK_RULES.smoking) BREAK_RULES.smoking.minutes=n(bm.smoking,1,120,5);
+ if(BREAK_RULES.dinner) BREAK_RULES.dinner.minutes=n(bm.dinner,1,180,20);
+ if(BREAK_RULES.emergency) BREAK_RULES.emergency.minutes=n(bm.emergency,1,120,10);
+ SYS_SET.smokingGap=n(v.smokingGap,0,240,60);
+SYS_SET.autoSmokingViolation=v.autoSmokingViolation!==false;
+SYS_SET.allowEarlySmoking=(v.allowEarlySmoking!==undefined)?v.allowEarlySmoking===true:(v.blockEarlySmoking===false);
+SYS_SET.dailyDeductionCap=n(v.dailyDeductionCap,0,100,0);
+SYS_SET.confirmCheckout=v.confirmCheckout!==false;
+SYS_SET.exitNeedsApproval=v.exitNeedsApproval!==false;
+ SYS_SET.shiftStartHour=n(v.shiftStartHour,0,23,19);
+ SYS_SET.shiftEndHour=n(v.shiftEndHour,0,23,2);
+}
+function fillSystemSettings(){
+ const g=id=>document.getElementById(id);if(!g('setBrSmoking')) return;
+ g('setBrSmoking').value=BREAK_RULES.smoking.minutes;g('setBrDinner').value=BREAK_RULES.dinner.minutes;g('setBrEmergency').value=BREAK_RULES.emergency.minutes;
+ g('setSmokeGap').value=SYS_SET.smokingGap;g('setAutoSmoke').checked=SYS_SET.autoSmokingViolation;g('setAllowSmoke').checked=SYS_SET.allowEarlySmoking;g('setDailyCap').value=SYS_SET.dailyDeductionCap;g('setConfirmOut').checked=SYS_SET.confirmCheckout;g('setExitApproval').checked=SYS_SET.exitNeedsApproval;g('setShiftEnd').value=SYS_SET.shiftEndHour;g('setShiftStart').value=SYS_SET.shiftStartHour;
+}
+async function loadSystemSettings(force){
+ if(!force&&Date.now()-__sysAt<60000) return;
+ __sysAt=Date.now();
+ try{
+  const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key','system_settings').maybeSingle();
+  if(error) throw error;
+  if(data&&data.value) applySystemSettings(data.value);
+ }catch(e){console.warn('system settings',e);}
+ fillSystemSettings();
+ try{await loadRewardCfg();fillRewardSettings();}catch(_){}
+ try{if(document.getElementById('penaltyBreakOverage')) await loadEvaluationPenaltySettings();}catch(_){}
+}
+async function saveSystemSettings(){
+ if(!isManagement()) return;
+ const g=id=>document.getElementById(id),m=g('setMsg');
+ const cfg={breakMinutes:{smoking:g('setBrSmoking').value,dinner:g('setBrDinner').value,emergency:g('setBrEmergency').value},smokingGap:g('setSmokeGap').value,autoSmokingViolation:g('setAutoSmoke').checked,allowEarlySmoking:g('setAllowSmoke').checked,dailyDeductionCap:g('setDailyCap').value,confirmCheckout:g('setConfirmOut').checked,exitNeedsApproval:g('setExitApproval').checked,shiftEndHour:g('setShiftEnd').value,shiftStartHour:g('setShiftStart').value};
+ applySystemSettings(cfg);
+ const saved={breakMinutes:{smoking:BREAK_RULES.smoking.minutes,dinner:BREAK_RULES.dinner.minutes,emergency:BREAK_RULES.emergency.minutes},smokingGap:SYS_SET.smokingGap,autoSmokingViolation:SYS_SET.autoSmokingViolation,allowEarlySmoking:SYS_SET.allowEarlySmoking,dailyDeductionCap:SYS_SET.dailyDeductionCap,confirmCheckout:SYS_SET.confirmCheckout,exitNeedsApproval:SYS_SET.exitNeedsApproval,shiftEndHour:SYS_SET.shiftEndHour,shiftStartHour:SYS_SET.shiftStartHour};
+ const {error}=await supabaseClient.from('app_settings').upsert({key:'system_settings',value:saved,updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
+ __sysAt=Date.now();fillSystemSettings();
+ if(error){console.warn(error);if(m) m.textContent='⚠️ تعذر الحفظ لكل الأجهزة ('+(error.message||'')+')';return;}
+ if(m) m.textContent='✓ تم الحفظ';
+ try{writeManagementLog('تعديل إعدادات الاستراحات',null,'—',JSON.stringify(saved)).catch(()=>{});}catch(_){}
+ showToast('تم حفظ الإعدادات ✅');
+}
+/* خروج عادي: من ساعة نهاية الشفت (الافتراضي 2 فجراً) إلى قبل بداية الشفت التالي (الافتراضي 7 مساءً) */
+function isShiftEndWindow(){
+ const h=Number(new Intl.DateTimeFormat('en-GB',{timeZone:BAGHDAD_TZ,hour:'2-digit',hourCycle:'h23'}).format(new Date()));
+ const end=SYS_SET.shiftEndHour,start=SYS_SET.shiftStartHour;
+ if(!(end<start)) return false;
+ return h>=end&&h<start;
+}
+function openSettingsTab(){
+ const b=document.querySelector('#tsNav button[data-id="sets"]');
+ if(b) b.click();
+}
 /* نظام واحد للنسبة: تبدأ من السقف (100)، كل مخالفة تنقصها، كل نقطة إيجابية ترفعها، بالترتيب الزمني، ولا تتجاوز السقف ولا تنزل عن 0 */
 function unifiedScore(violRows,posRows){
  const ev=[];
@@ -7352,12 +7541,16 @@ function unifiedScore(violRows,posRows){
   if(String(v.status||'active').toLowerCase()==='cancelled') return;
   const pts=Math.max(0,Number(v.points||0)); if(!pts) return;
   const t=Date.parse(String(v.violation_date||'').slice(0,10)+'T12:00:00+03:00')||Date.parse(v.created_at)||0;
-  ev.push({t,d:-pts,k:0});
+ev.push({t,d:-pts,k:0,day:String(v.violation_date||'').slice(0,10)});
  });
  (posRows||[]).forEach(x=>{const pts=Number(x.points||0); if(pts>0) ev.push({t:Date.parse(x.created_at)||0,d:pts,k:1});});
  ev.sort((a,b)=>a.t-b.t||a.k-b.k);
- const cap=REWARD_CFG.cap;let sc=cap;
- for(const e of ev) sc=Math.max(0,Math.min(cap,sc+e.d));
+const cap=REWARD_CFG.cap,dcap=Number(SYS_SET.dailyDeductionCap)||0,used={};let sc=cap;
+ for(const e of ev){
+  let d=e.d;
+  if(d<0&&dcap>0){const u=used[e.day]||0,room=Math.max(0,dcap-u),take=Math.min(-d,room);used[e.day]=u+take;d=-take;}
+  sc=Math.max(0,Math.min(cap,sc+d));
+ }
  return Math.round(sc);
 }
 function applyRewardCfg(v){
@@ -7374,11 +7567,10 @@ async function loadRewardCfg(force){
  try{
   const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key','auto_rewards').maybeSingle();
   if(error) throw error;
-  if(data&&data.value){applyRewardCfg(data.value);try{localStorage.setItem('auto_rewards_local',JSON.stringify(data.value));}catch(_){}}
+if(data&&data.value) applyRewardCfg(data.value);
  }catch(e){
   console.warn('reward cfg',e);
-  try{applyRewardCfg(JSON.parse(localStorage.getItem('auto_rewards_local')||'null'));}catch(_){}
- }
+}
  return REWARD_CFG;
 }
 function fillRewardSettings(){
@@ -7398,12 +7590,11 @@ async function saveRewardSettings(){
  const cfg={enabled:g('rwEnabled').checked,weekPoints:g('rwWeek').value,monthPoints:g('rwMonth').value,cap:g('rwCap').value};
  applyRewardCfg(cfg);
  const saved={enabled:REWARD_CFG.enabled,weekPoints:REWARD_CFG.weekPoints,monthPoints:REWARD_CFG.monthPoints,cap:REWARD_CFG.cap};
- try{localStorage.setItem('auto_rewards_local',JSON.stringify(saved));}catch(_){}
- const m=g('rwMsg');
+const m=g('rwMsg');
  const {error}=await supabaseClient.from('app_settings').upsert({key:'auto_rewards',value:saved,updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
  __rewardCfgAt=Date.now();
  fillRewardSettings();
- if(error){console.warn(error);if(m) m.textContent='⚠️ تعذر الحفظ لكل الأجهزة ('+(error.message||'')+'). انحفظ على هذا الجهاز فقط.';return;}
+if(error){console.warn(error);if(m) m.textContent='⚠️ تعذر الحفظ بقاعدة البيانات ('+(error.message||'')+'). لم تُطبَّق الإعدادات.';await loadRewardCfg(true);fillRewardSettings();return;}
  if(m) m.textContent='✓ تم الحفظ';
  try{writeManagementLog('تعديل إعدادات المكافآت التلقائية',null,'—',JSON.stringify(saved)).catch(()=>{});}catch(_){}
  showToast('تم حفظ إعدادات المكافآت ✅');
@@ -7880,7 +8071,14 @@ async function syncAutomaticBreakViolations(from,to,employeeId=''){
  const allBreaks=[...new Map([...priorBreaks,...breaks].map(b=>[String(b.id??`${b.employee_id}:${b.start_time}`),b])).values()]
   .sort((a,b)=>new Date(a.start_time)-new Date(b.start_time));
 
+const __inflight=window.__violInflight||(window.__violInflight=new Set());
  async function insertOnce({employee,type,points,date,note,identity}){
+  const lockKey=employee.id+'|'+type+'|'+(identity||note);
+  if(__inflight.has(lockKey)) return;
+  __inflight.add(lockKey);
+  try{ await insertOnceInner({employee,type,points,date,note,identity}); } finally { __inflight.delete(lockKey); }
+ }
+ async function insertOnceInner({employee,type,points,date,note,identity}){
   // افحص وجود المخالفة بأي حالة، وليس المخالفات الفعّالة فقط.
   // إذا ألغت الإدارة مخالفة تلقائية، يجب ألا يعيدها المزامن عند تحديث التقييم.
   let checkQuery=supabaseClient.from('employee_violations').select('id,status')
@@ -7914,7 +8112,7 @@ async function syncAutomaticBreakViolations(from,to,employeeId=''){
 
   // مخالفة التدخين المبكر: تُسجّل إذا بدأت استراحة التدخين قبل مرور 60 دقيقة
   // من نهاية استراحة التدخين السابقة للموظف نفسه.
-  if(b.break_type==='smoking' && b.start_time && smokePenalty>0){
+  if(b.break_type==='smoking' && b.start_time && smokePenalty>0 && SYS_SET.autoSmokingViolation){
    const startMs=Date.parse(b.start_time);
    const previous=allBreaks.filter(x=>Number(x.employee_id)===Number(b.employee_id)
       && x.break_type==='smoking' && x.end_time
@@ -7923,7 +8121,7 @@ async function syncAutomaticBreakViolations(from,to,employeeId=''){
     .sort((a,c)=>Date.parse(c.end_time)-Date.parse(a.end_time))[0];
    if(previous){
     const elapsed=(startMs-Date.parse(previous.end_time))/60000;
-    if(elapsed>=0 && elapsed<60){
+    if(elapsed>=0 && elapsed<SYS_SET.smokingGap){
      const breakIdentity=b.id!=null?String(b.id):`${b.start_time}-${b.end_time||''}`;
      await insertOnce({employee:emp,type:'تدخين قبل مرور ساعة',points:smokePenalty,date,
       note:`تدخين قبل مرور ساعة (break:${breakIdentity})`,identity:breakIdentity});
@@ -11696,7 +11894,8 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
   {id:'eval',  g:'التقارير والتقييم',   ic:'📈',l:'تقييم الموظفين والمخالفات',els:()=>[byId('myEvalCard'),byId('employeeEvaluationSection')]},
   {id:'mlog',  g:'السجلات',             ic:'🗂️',l:'سجل الإدارة',             els:()=>[byH2('سجل الإدارة')]},
   {id:'alog',  g:'السجلات',             ic:'🧾',l:'سجل النشاط',              els:()=>[byId('activityLogCard')]},
-  {id:'calc',  g:'الأدوات',             ic:'🧮',l:'حاسبة تعديل سعر الطلب',   els:()=>[byId('calcCard')]}
+  {id:'calc',  g:'الأدوات',             ic:'🧮',l:'حاسبة تعديل سعر الطلب',   els:()=>[byId('calcCard')]},
+  {id:'sets',  g:'الأدوات',             ic:'⚙️',l:'الإعدادات',                els:()=>[byId('settingsCard')]}
  ];
  TABS.forEach(t=>t.get=()=>t.els().filter(Boolean));
  // الأقسام التي لا يحجبها نظام الصلاحيات (display inline) تُعتبر متاحة للمستخدم
@@ -12647,26 +12846,24 @@ const KEY='sponsor_blacklist',LOCAL='sp_bl_local_v1';
   try{
    const {data,error}=await sb().from('app_settings').select('value').eq('key',KEY).maybeSingle();
    if(error) throw error;
-   BL=items(data);dbOk=true;
-   try{localStorage.setItem(LOCAL,JSON.stringify(BL));}catch(_){}
+BL=items(data);dbOk=true;
   }catch(e){
-   console.warn('blacklist load',e);dbOk=false;
-   try{BL=JSON.parse(localStorage.getItem(LOCAL)||'[]')||[];}catch(_){BL=[];}
+console.warn('blacklist load',e);dbOk=false;   /* نُبقي آخر قائمة محمّلة بالذاكرة */
   }
   render();return true;
  }
  async function mutate(fn){
   let cur=BL.slice();
   try{const {data,error}=await sb().from('app_settings').select('value').eq('key',KEY).maybeSingle();if(!error)cur=items(data);}catch(_){}
-  const next=fn(cur);
-  BL=next;try{localStorage.setItem(LOCAL,JSON.stringify(next));}catch(_){}
-  try{
+const next=fn(cur),before=BL;
+   BL=next;
+   try{
    const {error}=await sb().from('app_settings').upsert({key:KEY,value:{items:next},updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
    if(error) throw error;
    dbOk=true;msg('✓ تم الحفظ لكل الأجهزة');
   }catch(e){
-   console.warn('blacklist save',e);dbOk=false;
-   msg('⚠️ تعذر الحفظ لكل الأجهزة ('+((e&&e.message)||'')+'). شغّل ملف SQL المرفق في Supabase. تم الحفظ على هذا الجهاز فقط.');
+   console.warn('blacklist save',e);dbOk=false;BL=before;
+    msg('⚠️ تعذر الحفظ بقاعدة البيانات ('+((e&&e.message)||'')+'). لم يتم أي تغيير.');
   }
   render();
  }
@@ -12675,7 +12872,7 @@ const KEY='sponsor_blacklist',LOCAL='sp_bl_local_v1';
   $('blCount').textContent=BL.length;
   const f=$('blForm');if(f) f.style.display=mgr()?'grid':'none';
   list.innerHTML=BL.length?BL.map(b=>`<div class="bl-item"><div class="bl-body"><b>🛵 ${E(b.name)}</b>${b.reason?`<small>السبب: ${E(b.reason)}</small>`:''}${b.by?`<small>أضافه ${E(b.by)}</small>`:''}</div>${mgr()?`<button type="button" title="إزالة الحظر" data-bl-del="${E(b.id)}">🗑️</button>`:''}</div>`).join(''):'<div class="bl-empty">✅ لا يوجد كابتن محظور حالياً</div>';
-  if(!dbOk&&mgr()&&!$('blMsg').textContent) msg('⚠️ الحفظ المشترك غير مفعّل (شغّل ملف SQL). القائمة تُحفظ على هذا الجهاز فقط.');
+if(!dbOk&&mgr()&&!$('blMsg').textContent) msg('⚠️ تعذر قراءة القائمة من قاعدة البيانات.');
  }
 
  /* فتح/إغلاق القائمة (مخفية افتراضياً) */
