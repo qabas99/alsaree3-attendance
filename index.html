@@ -3,7 +3,145 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-04.1">
+<meta name="app-build" content="2026-12-04.6">
+<script>
+/* ===== مكتبة النغمات (تُضبط من الإعدادات) ===== */
+window.TONE_PRESETS={
+ siren:{name:'🚨 صفارة إنذار (الافتراضي للإنذار)'},
+ bell:{name:'🔔 جرس',notes:[['sine',880,0,.9,.5],['sine',1320,0,.7,.35],['sine',880,.55,.9,.5],['sine',1320,.55,.7,.35]]},
+ beeps:{name:'📟 نبضات سريعة',notes:[['sine',1000,0,.15,.5],['sine',1000,.25,.15,.5],['sine',1000,.5,.15,.5],['sine',1000,.75,.15,.5]]},
+ soft:{name:'🎵 هادئة',notes:[['triangle',523,0,.4,.4],['triangle',659,.3,.4,.4],['triangle',784,.6,.55,.4]]},
+ digital:{name:'⚡ رقمية',notes:[['square',800,0,.12,.28],['square',1200,.15,.12,.28],['square',800,.3,.12,.28],['square',1200,.45,.12,.28]]},
+ chime:{name:'✨ رنين (الافتراضي للتنبيهات)',notes:[['sine',880,0,.35,.4],['sine',1175,.4,.55,.4]]}
+};
+function playPreset(A,id,vol,when){
+ vol=vol==null?1:vol;
+ if(id==='siren') return sirenWave(A,vol,when);
+ const p=TONE_PRESETS[id]||TONE_PRESETS.chime,t0=when||A.currentTime+0.03;
+ p.notes.forEach(n=>{const o=A.createOscillator(),g=A.createGain(),v=Math.max(0.0002,n[4]*vol);
+  o.type=n[0];o.frequency.value=n[1];
+  g.gain.setValueAtTime(0.0001,t0+n[2]);g.gain.exponentialRampToValueAtTime(v,t0+n[2]+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t0+n[2]+n[3]);
+  o.connect(g);g.connect(A.destination);o.start(t0+n[2]);o.stop(t0+n[2]+n[3]+0.05);});
+}
+
+/* ===== نغمات مخصصة: ملف صوتي يرفعه الإدارة ويُحفظ بـ Supabase ويُطبَّق على كل الموظفين ===== */
+window.CUSTOM_TONES={alarm:null,bc:null};
+const CT_KEY={alarm:'tone_alarm_audio',bc:'tone_bc_audio'},CT_MAX_BYTES=350*1024,CT_MAX_SEC=20;
+window.initToneSelects=function(){
+ [['alarm','setToneAlarm'],['bc','setToneBc']].forEach(function(pair){
+  var kind=pair[0],sel=document.getElementById(pair[1]);if(!sel) return;
+  var keep=sel.value;
+  var html=Object.keys(window.TONE_PRESETS).map(function(k){return '<option value="'+k+'">'+window.TONE_PRESETS[k].name+'</option>';}).join('');
+  var c=window.CUSTOM_TONES[kind];
+  if(c) html+='<option value="custom">🎧 نغمة مخصصة: '+String(c.name||'').replace(/[<>&"]/g,'')+'</option>';
+  if(sel.innerHTML!==html) sel.innerHTML=html;
+  if(keep&&Array.prototype.some.call(sel.options,function(o){return o.value===keep;})) sel.value=keep;
+  var info=document.getElementById(pair[1]+'CustomInfo');
+  if(info) info.textContent=c?('المرفوعة حالياً: '+c.name+' ('+Math.round((c.size||0)/1024)+' ك.ب)'):'لا توجد نغمة مخصصة مرفوعة.';
+ });
+};
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',window.initToneSelects); else window.initToneSelects();
+
+window.loadCustomTone=async function(kind){
+ try{
+  const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key',CT_KEY[kind]).maybeSingle();
+  if(error) throw error;
+  const v=data&&data.value;
+  if(v&&v.data){const a=new Audio(v.data);a.preload='auto';window.CUSTOM_TONES[kind]={name:v.name||'نغمة',size:v.size||0,data:v.data,audio:a};}
+  else window.CUSTOM_TONES[kind]=null;
+ }catch(e){console.warn('custom tone load',e);}
+ window.initToneSelects();
+};
+window.playCustomTone=function(kind,vol,times,loop){
+ const c=window.CUSTOM_TONES[kind];if(!c||!c.audio) return false;
+ const a=c.audio;let left=Math.max(1,times||1);
+ a.onended=null;a.loop=!!loop;a.volume=Math.max(0,Math.min(1,vol==null?1:vol));
+ if(!loop&&left>1) a.onended=function(){left--;if(left>0){a.currentTime=0;a.play().catch(function(){});}else a.onended=null;};
+ try{a.currentTime=0;}catch(_){}
+ a.play().catch(function(){});
+ return true;
+};
+window.stopCustomTone=function(kind){
+ const c=window.CUSTOM_TONES[kind];if(!c||!c.audio) return;
+ c.audio.onended=null;c.audio.loop=false;try{c.audio.pause();c.audio.currentTime=0;}catch(_){}
+};
+window.uploadCustomTone=async function(kind,input){
+ const f=input&&input.files&&input.files[0];if(!f) return;
+ input.value='';
+ try{
+  if(typeof isManagement==='function'&&!isManagement()) return;
+  if(!/^audio\//.test(f.type)){showToast('اختر ملف صوتي (mp3 أو wav أو ogg)');return;}
+  if(f.size>CT_MAX_BYTES){showToast('حجم الملف كبير. الحد الأقصى '+Math.round(CT_MAX_BYTES/1024)+' ك.ب (قصّه أو صغّر جودته)');return;}
+  const dataUrl=await new Promise(function(res,rej){const r=new FileReader();r.onload=function(){res(r.result);};r.onerror=function(){rej(r.error);};r.readAsDataURL(f);});
+  const dur=await new Promise(function(res){const a=new Audio(dataUrl);a.onloadedmetadata=function(){res(a.duration);};a.onerror=function(){res(-1);};});
+  if(!(dur>0)){showToast('تعذر قراءة الملف الصوتي');return;}
+  if(dur>CT_MAX_SEC){showToast('النغمة أطول من '+CT_MAX_SEC+' ثانية. اختصرها');return;}
+  const val={name:f.name,size:f.size,data:dataUrl,duration:dur};
+  const {error}=await supabaseClient.from('app_settings').upsert({key:CT_KEY[kind],value:val,updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
+  if(error){console.warn(error);showToast('تعذر الحفظ بقاعدة البيانات: '+(error.message||''));return;}
+  const a=new Audio(dataUrl);a.preload='auto';
+  window.CUSTOM_TONES[kind]={name:f.name,size:f.size,data:dataUrl,audio:a};
+  window.initToneSelects();
+  const sel=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc');if(sel) sel.value='custom';
+  await saveSystemSettings();   /* تُطبَّق على كل الموظفين فوراً */
+  showToast('تم رفع النغمة وتطبيقها لكل الموظفين ✅');
+ }catch(e){console.warn(e);showToast('تعذر رفع النغمة');}
+};
+window.removeCustomTone=async function(kind){
+ try{
+  if(typeof isManagement==='function'&&!isManagement()) return;
+  if(!window.CUSTOM_TONES[kind]){showToast('لا توجد نغمة مخصصة');return;}
+  if(!(await uiConfirm('حذف النغمة المخصصة؟ ستعود النغمة الافتراضية لكل الموظفين.'))) return;
+  const {error}=await supabaseClient.from('app_settings').delete().eq('key',CT_KEY[kind]);
+  if(error){showToast('تعذر الحذف: '+(error.message||''));return;}
+  stopCustomTone(kind);window.CUSTOM_TONES[kind]=null;window.initToneSelects();
+  const sel=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc');if(sel&&sel.value==='custom') sel.value=kind==='alarm'?'siren':'chime';
+  await saveSystemSettings();
+  showToast('تم حذف النغمة المخصصة');
+ }catch(e){console.warn(e);}
+};
+</script>
+<script>
+/* أيقونات إظهار/إخفاء رسمية (عين / عين مشطوبة) بدل الإيموجي */
+window.eyeIcon=function(off){
+ const paths=off?'<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>':'<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>';
+ return '<svg class="ic-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-inline-end:6px">'+paths+'</svg>';
+};
+</script>
+<script>
+/* ===== نافذة تأكيد بالوسط بدل مربع المتصفح التقليدي ===== */
+(function(){
+ let chain=Promise.resolve();
+ function build(msg,resolve){
+  const old=document.getElementById('uiConfirmBox');if(old)old.remove();
+  const text=String(msg==null?'':msg);
+  const danger=/حذف|تصفير|مسح|⚠️|لا يمكن التراجع|إزالة|تعطيل|رفض|إلغاء/.test(text);
+  const ov=document.createElement('div');ov.id='uiConfirmBox';
+  ov.style.cssText='position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(8,12,24,.62);backdrop-filter:blur(3px);direction:rtl';
+  const box=document.createElement('div');
+  box.setAttribute('role','alertdialog');box.setAttribute('aria-modal','true');
+  box.style.cssText='width:min(440px,100%);max-height:86vh;overflow:auto;background:var(--surface,#fff);color:var(--text,#1d2733);border:1px solid rgba(128,128,128,.35);border-radius:18px;padding:22px 22px 18px;box-shadow:0 24px 60px rgba(0,0,0,.45);font-family:inherit;text-align:center';
+  const icon=document.createElement('div');icon.textContent=danger?'⚠️':'❓';icon.style.cssText='font-size:34px;line-height:1;margin-bottom:10px';
+  const body=document.createElement('div');body.textContent=text.replace(/^⚠️\s*/,'');body.style.cssText='white-space:pre-line;font-size:15px;line-height:1.85;font-weight:600;margin-bottom:18px';
+  const row=document.createElement('div');row.style.cssText='display:flex;gap:10px;justify-content:center;flex-wrap:wrap';
+  const mk=(label,bg,fg)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='min-width:120px;padding:10px 18px;border:0;border-radius:12px;font-weight:800;font-size:14px;cursor:pointer;font-family:inherit;background:'+bg+';color:'+fg;return b;};
+  const yes=mk('تأكيد',danger?'#dc2626':'#2563eb','#fff'),no=mk('إلغاء','rgba(128,128,128,.22)','inherit');
+  row.append(yes,no);box.append(icon,body,row);ov.appendChild(box);document.body.appendChild(ov);
+  const prevFocus=document.activeElement;
+  const done=v=>{document.removeEventListener('keydown',onKey,true);ov.remove();try{prevFocus&&prevFocus.focus&&prevFocus.focus();}catch(_){}resolve(v);};
+  const onKey=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();done(false);}else if(e.key==='Enter'){e.preventDefault();e.stopPropagation();done(true);}else if(e.key==='Tab'){e.preventDefault();(document.activeElement===yes?no:yes).focus();}};
+  document.addEventListener('keydown',onKey,true);
+  yes.onclick=()=>done(true);no.onclick=()=>done(false);
+  ov.addEventListener('mousedown',e=>{if(e.target===ov)done(false);});
+  setTimeout(()=>(danger?no:yes).focus(),30);
+ }
+ window.uiConfirm=function(msg){
+  const p=chain.then(()=>new Promise(res=>build(msg,res)));
+  chain=p.catch(()=>{});
+  return p;
+ };
+})();
+</script>
 <script>
 /* ===== تفضيلات المستخدم تُحفظ بـ Supabase (جدول user_preferences) =====
    كل مفتاح من القائمة أدناه يُنسخ تلقائياً لقاعدة البيانات عند تغييره، ويُسترجع عند تسجيل الدخول من أي جهاز. */
@@ -2404,7 +2542,7 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
 
   <h3>السجل الكامل للطلبات</h3>
   <div class="actions" style="justify-content:flex-start;margin:6px 0 10px">
-   <button type="button" class="btn-dark" id="leaveToggleBtn" onclick="leaveToggleLog()">🙈 إخفاء السجل</button>
+   <button type="button" class="btn-dark" id="leaveToggleBtn" onclick="leaveToggleLog()"><svg class="ic-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-inline-end:6px"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>إخفاء السجل</button>
    <button type="button" class="btn-red management-only" id="leaveClearBtn" onclick="clearLeaveLog()" style="display:none">🗑️ مسح السجل</button>
   </div>
   <div id="leaveLogWrap">
@@ -2701,7 +2839,7 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
   </form>
   <div class="sp-tools">
    <button type="button" class="btn-dark" onclick="loadSponsored()">🔄 تحديث</button>
-   <button type="button" class="btn-dark" id="spToggleBtn" onclick="spToggleList()">🙈 إخفاء القائمة</button>
+   <button type="button" class="btn-dark" id="spToggleBtn" onclick="spToggleList()"><svg class="ic-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-inline-end:6px"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>إخفاء القائمة</button>
    <button type="button" class="btn-green" onclick="spCsv()">⬇️ تنزيل CSV</button>
    <button type="button" class="btn-dark" id="spSyncBtn" onclick="spSyncAll()" style="display:none">🔄 مزامنة السجل مع الشيت</button>
    <button type="button" class="btn-green" id="spOpenBtn" onclick="window.open(SP_SHEET_URL,'_blank')" style="display:none">📄 فتح الشيت</button>
@@ -2742,6 +2880,7 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
      <label>أقصى خصم يومي للموظف (نقطة، 0 = بدون سقف)<input id="setDailyCap" type="number" min="0" max="100"></label>
     </div>
 <label class="rw-switch"><input type="checkbox" id="setAllowSmoke"> <span>السماح للموظف بتسجيل التدخين قبل مرور الفاصل (يطلع له تنبيه بالخصم ويأكّد)</span></label>
+<label class="rw-switch"><input type="checkbox" id="setBreakBar"> <span>إظهار شريط «الاستراحة الحالية» بكل الأقسام (من على استراحة وكم باقي)</span></label>
     <label class="rw-switch"><input type="checkbox" id="setAutoSmoke"> <span>تسجيل مخالفة «تدخين قبل مرور ساعة» تلقائياً (إذا اتسجلت استراحة مبكرة)</span></label>
     <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveSystemSettings()">💾 حفظ إعدادات الاستراحات</button><span id="setMsg" class="muted" style="font-size:12px"></span></div>
 <small class="muted">إذا «السماح» مطفي، الموظف يتمنع قبل انتهاء الفاصل. إذا شغّال، يطلع له تنبيه بالخصم ويضغط تأكيد. الإدارة تكدر تسجلها له دائماً مع تحذير. سقف الخصم اليومي يحدّ مجموع خصومات الموظف باليوم الواحد. المدد الجديدة تنطبق على الاستراحات القادمة فقط، والجارية تكمل بمدتها القديمة. الفاصل يؤثر على «المتبقي لاستراحة التدخين» وعلى المخالفة التلقائية.</small>
@@ -2759,6 +2898,30 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
     <label class="rw-switch"><input type="checkbox" id="setConfirmOut"> <span>إذا الموافقة مطفية: طلب تأكيد من الموظف قبل الخروج (مع تنبيه خصم «خروج بدون تبليغ»)</span></label>
     <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveSystemSettings()">💾 حفظ</button></div>
 <small class="muted">الخروج بعد نهاية الشفت (من الساعة 2 فجراً إلى قبل بداية الشفت) يتسجل عادي بدون موافقة. هذي الساعات تخص الخروج فقط. يمنع تسجيل الخروج بالخطأ. إذا انسجلت مخالفة بالغلط، تكدر الإدارة تلغيها من سجل المخالفات.</small>
+   </div>
+  </details>
+
+<details class="set-sec">
+   <summary>🔔 نغمات التنبيه</summary>
+   <div class="set-body">
+    <div class="rw-grid">
+     <label>نغمة إنذار تجاوز الاستراحة
+<select id="setToneAlarm"></select>
+      <button type="button" class="btn-dark" onclick="previewTone('alarm')">▶ تجربة</button>
+      <input type="file" accept="audio/*" onchange="uploadCustomTone('alarm',this)">
+      <small id="setToneAlarmCustomInfo" class="muted"></small>
+      <button type="button" class="btn-red" onclick="removeCustomTone('alarm')">حذف المخصصة</button></label>
+     <label>نغمة تنبيهات الإدارة للموظفين
+<select id="setToneBc"></select>
+      <button type="button" class="btn-dark" onclick="previewTone('bc')">▶ تجربة</button>
+      <input type="file" accept="audio/*" onchange="uploadCustomTone('bc',this)">
+      <small id="setToneBcCustomInfo" class="muted"></small>
+      <button type="button" class="btn-red" onclick="removeCustomTone('bc')">حذف المخصصة</button></label>
+     <label>مستوى الصوت <output id="setToneVolOut">100%</output>
+      <input id="setToneVol" type="range" min="10" max="100" step="5" value="100" oninput="document.getElementById('setToneVolOut').textContent=this.value+'%'"></label>
+    </div>
+    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveSystemSettings()">💾 حفظ النغمات</button></div>
+<small class="muted">ارفع ملف صوتي (mp3/wav/ogg، حتى 350 ك.ب ومدة 20 ثانية) فيُحفظ بقاعدة البيانات وينطبق على كل الموظفين بعد رفعه. «تجربة» تشغّل النغمة المختارة بالمستوى الحالي قبل الحفظ. الصوت يحتاج أن يكون جهاز الموظف غير مكتوم، وأن يكون ضغط على الصفحة مرة وحدة على الأقل.</small>
    </div>
   </details>
 
@@ -3209,7 +3372,7 @@ let currentLang =
    RULES
 ========================================================= */
 
-const SYS_SET={smokingGap:60,autoSmokingViolation:true,allowEarlySmoking:false,dailyDeductionCap:0,confirmCheckout:true,exitNeedsApproval:true,shiftStartHour:19,shiftEndHour:2};
+const SYS_SET={smokingGap:60,autoSmokingViolation:true,allowEarlySmoking:false,dailyDeductionCap:0,confirmCheckout:true,exitNeedsApproval:true,shiftStartHour:19,shiftEndHour:2,toneAlarm:'siren',toneBroadcast:'chime',toneVolume:100,showBreakBar:true};
 const BREAK_RULES = {
 
  smoking:{
@@ -4415,7 +4578,7 @@ async function requestReturnToWork(employee){
   const {data:ex}=await supabaseClient.from('permission_requests').select('id,status,note,created_at')
    .eq('employee_id',employee.id).eq('status','pending').gte('created_at',since).limit(10);
   if((ex||[]).some(r=>String(r.note||'').startsWith('🔁 طلب عودة للحضور'))){ showToast('طلب العودة للحضور بانتظار موافقة الإدارة'); return; }
-  if(!confirm('تم تسجيل انصرافك اليوم، ولا يمكنك إعادة الحضور بنفسك.\nهل تريد إرسال طلب للإدارة لإعادة تسجيل حضورك؟')) return;
+  if(!await uiConfirm('تم تسجيل انصرافك اليوم، ولا يمكنك إعادة الحضور بنفسك.\nهل تريد إرسال طلب للإدارة لإعادة تسجيل حضورك؟')) return;
   const {data:nr,error:ne}=await supabaseClient.from('permission_requests')
    .insert({employee_id:employee.id,employee_name:employee.name,request_type:'إذن شخصي',note:RETURN_REQ_NOTE,status:'pending',created_by:currentUser.id}).select().single();
   if(ne){ console.error('return request',ne); showToast('تعذر إرسال طلب العودة'); return; }
@@ -4544,7 +4707,7 @@ if(isShiftEndWindow()){
      }
     }else if(SYS_SET.confirmCheckout){
      const pen=Number(evaluationPenalties['خروج بدون تبليغ']??5);
-     const okOut=confirm('⚠️ تأكيد تسجيل الخروج\nسيتوقف وقت عملك الفعلي ويُغلق يومك.\n'+(pen>0?'إذا خرجت بدون إذن خروج معتمد سيُسجَّل عليك «خروج بدون تبليغ» ويُخصم '+pen+' نقاط من تقييمك.\n':'')+'هل تريد تسجيل الخروج؟');
+     const okOut=await uiConfirm('⚠️ تأكيد تسجيل الخروج\nسيتوقف وقت عملك الفعلي ويُغلق يومك.\n'+(pen>0?'إذا خرجت بدون إذن خروج معتمد سيُسجَّل عليك «خروج بدون تبليغ» ويُخصم '+pen+' نقاط من تقييمك.\n':'')+'هل تريد تسجيل الخروج؟');
      if(!okOut) return;
     }
     const {data,error}=await employeeCheckOutSecure();
@@ -4734,7 +4897,7 @@ if(cooldown!==null && cooldown>0){
        return;
       }
       const pen=SYS_SET.autoSmokingViolation?Number(evaluationPenalties['تدخين قبل مرور ساعة']??2):0;
-      const goOn=confirm('⚠️ تنبيه\nلم تمر '+SYS_SET.smokingGap+' دقيقة على نهاية تدخينتك السابقة (باقي '+Math.ceil(cooldown)+' دقيقة).\n'+(pen>0?'إذا تابعت سيُخصم '+pen+' نقطة من نقاطك وتقييمك.':'سيُسجَّل الأمر في سجلك.')+'\nهل تريد المتابعة؟');
+      const goOn=await uiConfirm('⚠️ تنبيه\nلم تمر '+SYS_SET.smokingGap+' دقيقة على نهاية تدخينتك السابقة (باقي '+Math.ceil(cooldown)+' دقيقة).\n'+(pen>0?'إذا تابعت سيُخصم '+pen+' نقطة من نقاطك وتقييمك.':'سيُسجَّل الأمر في سجلك.')+'\nهل تريد المتابعة؟');
       if(!goOn) return;
      }
     }
@@ -5734,7 +5897,7 @@ function compressEmployeePhoto(file){
 async function removeEmployeePhoto(employeeId){
  if(!isManagement()) return;
  const employee=allEmployeesList.find(e=>Number(e.id)===Number(employeeId));
- if(!employee || !confirm(`حذف صورة الموظف ${employee.name}؟`)) return;
+ if(!employee || !await uiConfirm(`حذف صورة الموظف ${employee.name}؟`)) return;
  const {error}=await supabaseClient.from('employees').update({photo_url:null}).eq('id',employeeId);
  if(error){console.error(error);return showToast('تعذر حذف الصورة');}
  employee.photo_url=null;
@@ -5751,7 +5914,7 @@ async function deactivateEmployee(employeeId){
  if(!isManagement()) return;
  const employee=allEmployeesList.find(e=>Number(e.id)===Number(employeeId));
  if(!employee) return;
- if(!confirm(`هل تريد تعطيل الموظف ${employee.name}؟`)) return;
+ if(!await uiConfirm(`هل تريد تعطيل الموظف ${employee.name}؟`)) return;
  const {error}=await supabaseClient.from('employees').update({active:false}).eq('id',employeeId);
  if(error){ console.error(error); return showToast('تعذر تعطيل الموظف: '+error.message); }
  employee.active=false;
@@ -5767,7 +5930,7 @@ async function deleteEmployeeDirect(employeeId){
  if(!isAdmin()) return showToast('حذف الموظف متاح للمسؤول فقط');
  const employee=allEmployeesList.find(e=>Number(e.id)===Number(employeeId));
  if(!employee) return showToast('الموظف غير موجود');
- if(!confirm(`حذف الموظف ${employee.name} نهائياً؟\nسيتم حذف سجلاته والحساب المرتبط به من النظام وSupabase Auth. لا يمكن التراجع.`)) return;
+ if(!await uiConfirm(`حذف الموظف ${employee.name} نهائياً؟\nسيتم حذف سجلاته والحساب المرتبط به من النظام وSupabase Auth. لا يمكن التراجع.`)) return;
  const id=Number(employeeId);
  try{
   const {data,error}=await supabaseClient.functions.invoke('delete-employee-user',{body:{employee_id:id}});
@@ -5797,7 +5960,7 @@ async function resetEmployeeBreaks(employeeId){
  if(!isManagement()) return showToast('ليس لديك صلاحية تصفير الاستراحات');
  const employee=allEmployeesList.find(e=>Number(e.id)===Number(employeeId));
  if(!employee) return;
- if(!confirm(`تصفير جميع استراحات الموظف ${employee.name} لليوم؟`)) return;
+ if(!await uiConfirm(`تصفير جميع استراحات الموظف ${employee.name} لليوم؟`)) return;
  const {start,end,day}=baghdadDayBounds();
  const {error}=await supabaseClient.from('breaks').delete().eq('employee_id',employeeId).gte('start_time',start).lt('start_time',end);
  if(error){ console.error(error); return showToast('تعذر تصفير الاستراحات: '+error.message); }
@@ -5809,7 +5972,7 @@ async function resetEmployeeBreaks(employeeId){
 
 async function resetAllEmployeeBreaks(){
  if(!isManagement()) return showToast('ليس لديك صلاحية تصفير الاستراحات');
- if(!confirm('تصفير جميع استراحات جميع الموظفين لليوم؟')) return;
+ if(!await uiConfirm('تصفير جميع استراحات جميع الموظفين لليوم؟')) return;
  const {start,end,day}=baghdadDayBounds();
  const {error}=await supabaseClient.from('breaks').delete().gte('start_time',start).lt('start_time',end);
  if(error){ console.error(error); return showToast('تعذر تصفير الاستراحات: '+error.message); }
@@ -5821,7 +5984,7 @@ async function resetAllEmployeeBreaks(){
 
 async function resetAllEmployeeWorkTimes(){
  if(!isManagement()) return showToast('ليس لديك صلاحية تصفير أوقات العمل');
- if(!confirm('⚠️ سيتم تصفير أوقات العمل الفعلية والاستراحات والحضور التجريبي لليوم لجميع الموظفين.\n\nلن يتم حذف الموظفين أو الحسابات أو إعدادات التقييم.\n\nهل تريد المتابعة؟')) return;
+ if(!await uiConfirm('⚠️ سيتم تصفير أوقات العمل الفعلية والاستراحات والحضور التجريبي لليوم لجميع الموظفين.\n\nلن يتم حذف الموظفين أو الحسابات أو إعدادات التقييم.\n\nهل تريد المتابعة؟')) return;
  try{
   const {error}=await supabaseClient.rpc('reset_work_times_today',{p_performed_by:currentUser.id});
   if(error) throw error;
@@ -5840,7 +6003,7 @@ async function resetAllEmployeeWorkTimes(){
 
 async function resetAllTestData(){
  if(!isManagement()) return showToast('ليس لديك صلاحية تصفير بيانات التجربة');
- if(!confirm('⚠️ سيتم حذف بيانات التشغيل التجريبية: الحضور والاستراحات والمخالفات والأذونات وجلسات العمل وسجلات النشاط والإدارة.\n\nلن يتم حذف الموظفين أو حساباتهم أو إعدادات الخصومات.\n\nهل تريد المتابعة؟')) return;
+ if(!await uiConfirm('⚠️ سيتم حذف بيانات التشغيل التجريبية: الحضور والاستراحات والمخالفات والأذونات وجلسات العمل وسجلات النشاط والإدارة.\n\nلن يتم حذف الموظفين أو حساباتهم أو إعدادات الخصومات.\n\nهل تريد المتابعة؟')) return;
  const typed=prompt('للتأكيد النهائي اكتب كلمة: تصفير');
  if(!['تصفير','reset'].includes(String(typed||'').trim().toLowerCase())) return showToast('تم إلغاء عملية التصفير');
  const {error}=await supabaseClient.rpc('reset_test_data',{p_performed_by:currentUser.id});
@@ -6417,7 +6580,7 @@ async function deleteAllManagementLogs(){
  if(!isManagement())
   return;
 
- if(!confirm('⚠️ تحذير: هل أنت متأكد من حذف جميع سجلات الإدارة لجميع الأيام؟ لا يمكن التراجع عن هذا الإجراء.'))
+ if(!await uiConfirm('⚠️ تحذير: هل أنت متأكد من حذف جميع سجلات الإدارة لجميع الأيام؟ لا يمكن التراجع عن هذا الإجراء.'))
   return;
 
  const {
@@ -6455,7 +6618,7 @@ async function deleteTodayManagementLogs(){
  if(!isManagement())
   return;
 
- if(!confirm('هل تريد حذف جميع سجلات الإدارة الخاصة باليوم الحالي؟'))
+ if(!await uiConfirm('هل تريد حذف جميع سجلات الإدارة الخاصة باليوم الحالي؟'))
   return;
 
  const {start,end}=baghdadDayBounds();
@@ -6623,7 +6786,7 @@ async function deleteTodayPermissionRequests(){
  if(!isManagement())
   return;
 
- if(!confirm('هل تريد حذف جميع طلبات الأذونات الخاصة باليوم الحالي؟'))
+ if(!await uiConfirm('هل تريد حذف جميع طلبات الأذونات الخاصة باليوم الحالي؟'))
   return;
 
  const {start,end}=baghdadDayBounds();
@@ -6665,7 +6828,7 @@ async function deleteAllPermissionRequests(){
  if(!isManagement())
   return;
 
- if(!confirm('⚠️ تحذير: هل أنت متأكد من حذف جميع طلبات الأذونات لجميع الأيام؟ لا يمكن التراجع عن هذا الإجراء.'))
+ if(!await uiConfirm('⚠️ تحذير: هل أنت متأكد من حذف جميع طلبات الأذونات لجميع الأيام؟ لا يمكن التراجع عن هذا الإجراء.'))
   return;
 
  const {
@@ -6721,7 +6884,7 @@ async function updatePermissionRequest(id,status){
  if(!isManagement()) return;
  const r=permissionRequests.find(x=>Number(x.id)===Number(id));
  if(!r) return;
- if(status==='rejected' && !confirm('هل تريد رفض طلب الإذن؟')) return;
+ if(status==='rejected' && !await uiConfirm('هل تريد رفض طلب الإذن؟')) return;
 
  // الموافقة على الطارئة تتم داخل Database Transaction واحدة:
  // قفل الطلب + التحقق من الحضور + إغلاق جلسة العمل + إنشاء البريك + تحديث الطلب.
@@ -6985,7 +7148,7 @@ function leaveApplyHidden(){
  let h=false; try{ h=localStorage.getItem('leave_log_hidden')==='1'; }catch(_){}
  const w=document.getElementById('leaveLogWrap'), b=document.getElementById('leaveToggleBtn');
  if(w) w.style.display=h?'none':'';
- if(b) b.textContent=h?'👁️ إظهار السجل':'🙈 إخفاء السجل';
+ if(b) b.innerHTML=eyeIcon(!h)+(h?'إظهار السجل':'إخفاء السجل');
 }
 function leaveToggleLog(){
  let h=false; try{ h=localStorage.getItem('leave_log_hidden')==='1'; localStorage.setItem('leave_log_hidden',h?'0':'1'); }catch(_){}
@@ -6998,7 +7161,7 @@ async function clearLeaveLog(){
  const n=leaveRequests.length;
  if(!n) return showToast('السجل فارغ');
  const appr=leaveRequests.filter(r=>r.status==='approved').length;
- if(!confirm(`مسح كل سجل الإجازات والزمنيات (${n} طلب، منها ${appr} مقبولة)؟\nالطلبات المقبولة هي اللي تنحسب من رصيد الموظفين، فبعد المسح يرجع الرصيد المستخدم كاملاً.\nلا يمكن التراجع.`)) return;
+ if(!await uiConfirm(`مسح كل سجل الإجازات والزمنيات (${n} طلب، منها ${appr} مقبولة)؟\nالطلبات المقبولة هي اللي تنحسب من رصيد الموظفين، فبعد المسح يرجع الرصيد المستخدم كاملاً.\nلا يمكن التراجع.`)) return;
  const w=(prompt('للتأكيد اكتب كلمة: مسح','')||'').trim();
  if(w!=='مسح') return showToast('تم إلغاء المسح');
  const {data,error}=await supabaseClient.from('leave_requests').delete().not('id','is',null).select('id');
@@ -7045,13 +7208,13 @@ async function submitLeaveRequest(){
 async function updateLeaveRequest(id,status){
  if(!isManagement()) return;
  const r=leaveRequests.find(x=>Number(x.id)===Number(id)); if(!r) return;
- if(status==='rejected' && !confirm('هل تريد رفض الطلب؟')) return;
+ if(status==='rejected' && !await uiConfirm('هل تريد رفض الطلب؟')) return;
  if(status==='approved'){
   const st=leaveStats(r.employee_id);
   const over=r.kind==='leave'?Number(r.days)>st.remainingDays:Number(r.hours)>st.remainingHours;
   if(over){
    const left=r.kind==='leave'?st.remainingDays+' يوم':fmtHours(st.remainingHours);
-   if(!confirm(`المطلوب أكثر من رصيد الموظف المتبقي (${left}). هل تريد القبول رغم ذلك؟`)) return;
+   if(!await uiConfirm(`المطلوب أكثر من رصيد الموظف المتبقي (${left}). هل تريد القبول رغم ذلك؟`)) return;
   }
  }
  const {error}=await supabaseClient.from('leave_requests')
@@ -7070,7 +7233,7 @@ async function cancelApprovedLeave(id){
  if(!isManagement()) return;
  const r=leaveRequests.find(x=>Number(x.id)===Number(id)); if(!r||r.status!=='approved') return;
  const what=r.kind==='leave'?`${r.days} يوم`:fmtHours(r.hours);
- if(!confirm(`إلغاء القبول لطلب ${r.employee_name||''} (${what})؟\nسيرجع المقدار إلى رصيد الموظف.`)) return;
+ if(!await uiConfirm(`إلغاء القبول لطلب ${r.employee_name||''} (${what})؟\nسيرجع المقدار إلى رصيد الموظف.`)) return;
  const reason=(prompt('سبب الإلغاء (اختياري):','')||'').trim();
  const now=new Date().toISOString();
  const {error}=await supabaseClient.from('leave_requests')
@@ -7085,7 +7248,7 @@ async function cancelApprovedLeave(id){
 
 async function cancelLeaveRequest(id){
  const r=leaveRequests.find(x=>Number(x.id)===Number(id)); if(!r||r.status!=='pending') return;
- if(!confirm('هل تريد إلغاء هذا الطلب؟')) return;
+ if(!await uiConfirm('هل تريد إلغاء هذا الطلب؟')) return;
  const {error}=await supabaseClient.from('leave_requests').delete().eq('id',id).eq('status','pending');
  if(error){ console.error(error); return showToast('تعذر إلغاء الطلب'); }
  leaveRequests=leaveRequests.filter(x=>Number(x.id)!==Number(id));
@@ -7454,7 +7617,7 @@ async function addWarningRule(){
  renderWarningLadder(true);
 }
 async function deleteWarningRule(id){
- if(!confirm('حذف هذه القاعدة؟')) return;
+ if(!await uiConfirm('حذف هذه القاعدة؟')) return;
  const {error}=await supabaseClient.from('warning_rules').delete().eq('id',id);
  if(error) return alert('تعذر الحذف: '+error.message);
  renderWarningLadder(true);
@@ -7464,7 +7627,7 @@ async function applyWarningDeduction(empId,ruleId){
  const note=`تصعيد إنذار rule:${r.id} period:${today().slice(0,7)}`;
  const {data:ex}=await supabaseClient.from('employee_violations').select('id').eq('employee_id',empId).eq('note',note).limit(1);
  if(ex&&ex.length) return alert('تم تطبيق هذا الخصم مسبقاً لهذا الشهر.');
- if(!confirm(`تطبيق خصم ${r.extra_points} نقطة؟`)) return;
+ if(!await uiConfirm(`تطبيق خصم ${r.extra_points} نقطة؟`)) return;
  const {error}=await supabaseClient.from('employee_violations').insert({employee_id:empId,violation_type:'تصعيد إنذار',violation_date:today(),points:r.extra_points,note,source:'automatic',status:'active',created_by:currentUser.id});
  if(error) return alert('تعذر تطبيق الخصم: '+error.message);
  renderWarningLadder(true);
@@ -7515,12 +7678,22 @@ SYS_SET.dailyDeductionCap=n(v.dailyDeductionCap,0,100,0);
 SYS_SET.confirmCheckout=v.confirmCheckout!==false;
 SYS_SET.exitNeedsApproval=v.exitNeedsApproval!==false;
  SYS_SET.shiftStartHour=n(v.shiftStartHour,0,23,19);
- SYS_SET.shiftEndHour=n(v.shiftEndHour,0,23,2);
+SYS_SET.shiftEndHour=n(v.shiftEndHour,0,23,2);
+ SYS_SET.showBreakBar=v.showBreakBar!==false;
+ try{
+SYS_SET.toneAlarm=(v.toneAlarm==='custom'||(v.toneAlarm&&TONE_PRESETS[v.toneAlarm]))?v.toneAlarm:'siren';
+SYS_SET.toneBroadcast=(v.toneBroadcast==='custom'||(v.toneBroadcast&&TONE_PRESETS[v.toneBroadcast]))?v.toneBroadcast:'chime';
+  SYS_SET.toneVolume=n(v.toneVolume,10,100,100);
+ }catch(_){}
 }
 function fillSystemSettings(){
  const g=id=>document.getElementById(id);if(!g('setBrSmoking')) return;
  g('setBrSmoking').value=BREAK_RULES.smoking.minutes;g('setBrDinner').value=BREAK_RULES.dinner.minutes;g('setBrEmergency').value=BREAK_RULES.emergency.minutes;
- g('setSmokeGap').value=SYS_SET.smokingGap;g('setAutoSmoke').checked=SYS_SET.autoSmokingViolation;g('setAllowSmoke').checked=SYS_SET.allowEarlySmoking;g('setDailyCap').value=SYS_SET.dailyDeductionCap;g('setConfirmOut').checked=SYS_SET.confirmCheckout;g('setExitApproval').checked=SYS_SET.exitNeedsApproval;g('setShiftEnd').value=SYS_SET.shiftEndHour;g('setShiftStart').value=SYS_SET.shiftStartHour;
+ g('setSmokeGap').value=SYS_SET.smokingGap;g('setAutoSmoke').checked=SYS_SET.autoSmokingViolation;g('setAllowSmoke').checked=SYS_SET.allowEarlySmoking;g('setDailyCap').value=SYS_SET.dailyDeductionCap;g('setConfirmOut').checked=SYS_SET.confirmCheckout;g('setExitApproval').checked=SYS_SET.exitNeedsApproval;g('setShiftEnd').value=SYS_SET.shiftEndHour;g('setShiftStart').value=SYS_SET.shiftStartHour;g('setBreakBar').checked=SYS_SET.showBreakBar;
+ try{
+  initToneSelects();
+  g('setToneAlarm').value=SYS_SET.toneAlarm;g('setToneBc').value=SYS_SET.toneBroadcast;g('setToneVol').value=SYS_SET.toneVolume;g('setToneVolOut').textContent=SYS_SET.toneVolume+'%';
+ }catch(_){}
 }
 async function loadSystemSettings(force){
  if(!force&&Date.now()-__sysAt<60000) return;
@@ -7530,6 +7703,8 @@ async function loadSystemSettings(force){
   if(error) throw error;
   if(data&&data.value) applySystemSettings(data.value);
  }catch(e){console.warn('system settings',e);}
+try{if(isManagement()||SYS_SET.toneAlarm==='custom') await loadCustomTone('alarm');}catch(_){}
+ try{if(isManagement()||SYS_SET.toneBroadcast==='custom') await loadCustomTone('bc');}catch(_){}
  fillSystemSettings();
  try{await loadRewardCfg();fillRewardSettings();}catch(_){}
  try{if(document.getElementById('penaltyBreakOverage')) await loadEvaluationPenaltySettings();}catch(_){}
@@ -7537,9 +7712,9 @@ async function loadSystemSettings(force){
 async function saveSystemSettings(){
  if(!isManagement()) return;
  const g=id=>document.getElementById(id),m=g('setMsg');
- const cfg={breakMinutes:{smoking:g('setBrSmoking').value,dinner:g('setBrDinner').value,emergency:g('setBrEmergency').value},smokingGap:g('setSmokeGap').value,autoSmokingViolation:g('setAutoSmoke').checked,allowEarlySmoking:g('setAllowSmoke').checked,dailyDeductionCap:g('setDailyCap').value,confirmCheckout:g('setConfirmOut').checked,exitNeedsApproval:g('setExitApproval').checked,shiftEndHour:g('setShiftEnd').value,shiftStartHour:g('setShiftStart').value};
+ const cfg={breakMinutes:{smoking:g('setBrSmoking').value,dinner:g('setBrDinner').value,emergency:g('setBrEmergency').value},smokingGap:g('setSmokeGap').value,autoSmokingViolation:g('setAutoSmoke').checked,allowEarlySmoking:g('setAllowSmoke').checked,dailyDeductionCap:g('setDailyCap').value,confirmCheckout:g('setConfirmOut').checked,exitNeedsApproval:g('setExitApproval').checked,shiftEndHour:g('setShiftEnd').value,shiftStartHour:g('setShiftStart').value,toneAlarm:g('setToneAlarm').value,toneBroadcast:g('setToneBc').value,toneVolume:g('setToneVol').value,showBreakBar:g('setBreakBar').checked};
  applySystemSettings(cfg);
- const saved={breakMinutes:{smoking:BREAK_RULES.smoking.minutes,dinner:BREAK_RULES.dinner.minutes,emergency:BREAK_RULES.emergency.minutes},smokingGap:SYS_SET.smokingGap,autoSmokingViolation:SYS_SET.autoSmokingViolation,allowEarlySmoking:SYS_SET.allowEarlySmoking,dailyDeductionCap:SYS_SET.dailyDeductionCap,confirmCheckout:SYS_SET.confirmCheckout,exitNeedsApproval:SYS_SET.exitNeedsApproval,shiftEndHour:SYS_SET.shiftEndHour,shiftStartHour:SYS_SET.shiftStartHour};
+ const saved={breakMinutes:{smoking:BREAK_RULES.smoking.minutes,dinner:BREAK_RULES.dinner.minutes,emergency:BREAK_RULES.emergency.minutes},smokingGap:SYS_SET.smokingGap,autoSmokingViolation:SYS_SET.autoSmokingViolation,allowEarlySmoking:SYS_SET.allowEarlySmoking,dailyDeductionCap:SYS_SET.dailyDeductionCap,confirmCheckout:SYS_SET.confirmCheckout,exitNeedsApproval:SYS_SET.exitNeedsApproval,shiftEndHour:SYS_SET.shiftEndHour,shiftStartHour:SYS_SET.shiftStartHour,toneAlarm:SYS_SET.toneAlarm,toneBroadcast:SYS_SET.toneBroadcast,toneVolume:SYS_SET.toneVolume,showBreakBar:SYS_SET.showBreakBar};
  const {error}=await supabaseClient.from('app_settings').upsert({key:'system_settings',value:saved,updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
  __sysAt=Date.now();fillSystemSettings();
  if(error){console.warn(error);if(m) m.textContent='⚠️ تعذر الحفظ لكل الأجهزة ('+(error.message||'')+')';return;}
@@ -7663,7 +7838,7 @@ async function addThanksPoints(){
  document.getElementById('thanksWhy').value=''; showToast('تمت إضافة نقاط الشكر ✅'); renderRecentThanks(); refreshLiveScores();
 }
 async function deleteThanks(id){
- if(!confirm('حذف نقاط الشكر هذه؟')) return;
+ if(!await uiConfirm('حذف نقاط الشكر هذه؟')) return;
  const {error}=await supabaseClient.from('positive_points').delete().eq('id',id);
  if(error) return alert(error.message); renderRecentThanks(); refreshLiveScores();
 }
@@ -8064,7 +8239,7 @@ async function addEmployeeViolation(){
 }
 
 async function cancelEmployeeViolation(id){
- if(!isManagement()||!confirm('إلغاء هذه المخالفة؟ سيتم إرجاع نقاطها للتقييم.'))return;
+ if(!isManagement()||!await uiConfirm('إلغاء هذه المخالفة؟ سيتم إرجاع نقاطها للتقييم.'))return;
  const {data:old,error:readError}=await supabaseClient.from('employee_violations').select('employee_id,violation_type,points,violation_date,note').eq('id',id).maybeSingle();if(readError||!old)return showToast('تعذر قراءة المخالفة');
  const {error}=await supabaseClient.from('employee_violations').update({status:'cancelled',cancelled_by:currentUser?.id||null,cancelled_at:new Date().toISOString(),cancel_reason:'إلغاء من الإدارة'}).eq('id',id);if(error){console.error(error);return showToast('تعذر إلغاء المخالفة: '+(error.message||'تحقق من صلاحيات قاعدة البيانات'));}
  const liveRange=currentShiftEvaluationRange();if(String(old.violation_date)>=liveRange.from&&String(old.violation_date)<=liveRange.to)currentEvaluationViolations=filterViolationsForShift(await loadViolations(liveRange.from,liveRange.to),liveRange);if(old.violation_type==='تجاوز الاستراحة'){const bid=breakIdFromViolationNote(old.note);if(bid)cancelledOverageBreakIds.add(bid);}renderTable();updateStats();const employee=(allEmployeesList||[]).find(e=>Number(e.id)===Number(old.employee_id));await writeManagementLog('إلغاء مخالفة',old.employee_id,employee?.name||'',JSON.stringify({id,type:old.violation_type,points:old.points,date:old.violation_date}));showToast('تم إلغاء المخالفة وإرجاع نقاطها للتقييم');await generateEmployeeEvaluation();try{if(weeklyReportRows&&weeklyReportRows.length&&document.getElementById('reportFrom').value)await generateWeeklyReport();}catch(e){console.warn(e)}
@@ -9535,7 +9710,7 @@ async function editLateOrderReason(id){
 
 async function deactivateLateOrderReason(id){
  if(!isAdmin()) {alert('إدارة أسباب التأخير للمسؤول فقط.');return;}
- if(!confirm('تعطيل هذا السبب؟ سيبقى ظاهراً في السجلات القديمة ولن يظهر للاختيار الجديد.')) return;
+ if(!await uiConfirm('تعطيل هذا السبب؟ سيبقى ظاهراً في السجلات القديمة ولن يظهر للاختيار الجديد.')) return;
  try{
   const {error}=await supabaseClient.from('late_order_reasons').update({is_active:false}).eq('id',id);
   if(error) throw error;
@@ -9549,7 +9724,7 @@ function applyLateOrdersVisibility(hidden){
  const btn=document.getElementById('toggleLateOrdersVisibilityBtn');
  if(!table||!btn) return;
  table.style.display=hidden?'none':'';
- btn.textContent=hidden?'👁️ إظهار قائمة السجلات':'🙈 إخفاء قائمة السجلات';
+ btn.innerHTML=eyeIcon(!hidden)+(hidden?'إظهار قائمة السجلات':'إخفاء قائمة السجلات');
  btn.setAttribute('aria-expanded',String(!hidden));
  btn.classList.toggle('records-hidden',hidden);
 }
@@ -9574,7 +9749,7 @@ function updateLateOrdersAdminControls(){
 
 async function clearLateOrdersSystemOnly(){
  if(!(typeof isManagement==='function'&&isManagement())){alert('هذا الإجراء للمسؤول أو المدير فقط.');return;}
- const ok=confirm('تأكيد تصفير سجل الطلبات المتأخرة داخل النظام؟\nسيتم حذف السجلات من قاعدة بيانات النظام لجميع المستخدمين، ولن يتم حذف أي شيء من Google Sheets. لا يمكن التراجع عن الحذف.');
+ const ok=await uiConfirm('تأكيد تصفير سجل الطلبات المتأخرة داخل النظام؟\nسيتم حذف السجلات من قاعدة بيانات النظام لجميع المستخدمين، ولن يتم حذف أي شيء من Google Sheets. لا يمكن التراجع عن الحذف.');
  if(!ok) return;
  const btn=document.getElementById('clearLateOrdersBtn');
  const msg=document.getElementById('lateOrdersMessage');
@@ -10653,7 +10828,7 @@ let hid=false;try{hid=localStorage.getItem('late_quick_rest_hidden')==='1';}catc
    const list=restList(restCounts(rows),6),k=lbl+(hid?'#h':'#s')+list.map(x=>x.label).join('|');
   if(box.dataset.k!==k){
    box.dataset.k=k;
-box.innerHTML=list.length?`<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><div style="font-size:13px;font-weight:700">${lbl}</div><button type="button" class="btn-dark" data-qr-toggle style="padding:2px 10px;font-size:12px">${hid?'👁️ إظهار':'🙈 إخفاء'}</button></div>${hid?'':`<div style="display:flex;flex-wrap:wrap;gap:8px">${list.map(x=>`<button type="button" class="ld-chip" data-r="${esc(x.label)}">${esc(x.label)} <small>(${x.n})</small></button>`).join('')}</div>`}`:'';
+box.innerHTML=list.length?`<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><div style="font-size:13px;font-weight:700">${lbl}</div><button type="button" class="btn-dark" data-qr-toggle style="padding:2px 10px;font-size:12px">${eyeIcon(!hid)}${hid?'إظهار':'إخفاء'}</button></div>${hid?'':`<div style="display:flex;flex-wrap:wrap;gap:8px">${list.map(x=>`<button type="button" class="ld-chip" data-r="${esc(x.label)}">${esc(x.label)} <small>(${x.n})</small></button>`).join('')}</div>`}`:'';
   }
   syncQuick();
  }
@@ -10684,10 +10859,10 @@ box.innerHTML=list.length?`<div style="display:flex;align-items:center;gap:8px;m
   }catch(e){console.error('loeSave',e);show('خطأ: '+(e&&e.message||e));}
   finally{$('loeSave').disabled=false;}
  };
- $('lateOrdersBody')?.addEventListener('click',e=>{
+ $('lateOrdersBody')?.addEventListener('click',async e=>{
   const b=e.target.closest('.lo-act');if(!b)return;
   const r=lateOrdersCache.find(x=>String(x._k)===b.dataset.k);if(!r)return;
-  if(b.dataset.act==='del'){if(confirm('حذف الطلب رقم '+r.order_number+'؟'))lateDeleteOrder(r);return;}
+  if(b.dataset.act==='del'){if(await uiConfirm('حذف الطلب رقم '+r.order_number+'؟'))lateDeleteOrder(r);return;}
   cur=r;$('loeNum').value=r.order_number;$('loeRest').value=r.restaurant_name;
   const reasons=lateMainReasons().map(x=>x.reason),inList=reasons.includes(r.delay_reason)||String(r.delay_reason||'').startsWith(LATE_ACCEPTED_REASON+' — ')||String(r.delay_reason||'').startsWith(LATE_CANCEL_REASON+' — ');
   $('loeReason').innerHTML=reasons.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')+'<option value="__other__">سبب آخر</option>';
@@ -10804,25 +10979,42 @@ function getAlarmCtx(){
 // صفارة إنذار: نغمة حادة تتناوب بين تردّدين مع موجة مربّعة وصوت عالٍ
 function sirenBurst(){
  const A=getAlarmCtx();if(!A||A.state!=='running')return;
- const t0=A.currentTime,o=A.createOscillator(),o2=A.createOscillator(),g=A.createGain();
+ playPreset(A,SYS_SET.toneAlarm,(SYS_SET.toneVolume||100)/100);
+}
+function sirenWave(A,vol,when){
+const t0=when||A.currentTime,o=A.createOscillator(),o2=A.createOscillator(),g=A.createGain();
  o.type='square';o2.type='sawtooth';
  for(let i=0;i<4;i++){const t=t0+i*0.25;
   o.frequency.setValueAtTime(i%2?980:1480,t);o2.frequency.setValueAtTime((i%2?980:1480)*1.01,t);}
- g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(0.5,t0+0.02);
- g.gain.setValueAtTime(0.5,t0+0.95);g.gain.exponentialRampToValueAtTime(0.0001,t0+1.0);
+g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(Math.max(0.0002,0.5*vol),t0+0.02);
+g.gain.setValueAtTime(Math.max(0.0002,0.5*vol),t0+0.95);g.gain.exponentialRampToValueAtTime(0.0001,t0+1.0);
  o.connect(g);o2.connect(g);g.connect(A.destination);
  o.start(t0);o2.start(t0);o.stop(t0+1.02);o2.stop(t0+1.02);
 }
 function startAlarm(){
- if(alarmOn||muted||!userGestured)return;alarmOn=true;
- sirenBurst();alarmTimer=setInterval(()=>{if(muted){stopAlarm();return}sirenBurst()},1150);
+if(alarmOn||muted||!userGestured)return;alarmOn=true;
+if(SYS_SET.toneAlarm==='custom'&&playCustomTone('alarm',(SYS_SET.toneVolume||100)/100,1,true)){
+ try{if(userGestured&&navigator.vibrate)navigator.vibrate([400,150,400,150,400])}catch(e){}
+ return;
+}
+sirenBurst();alarmTimer=setInterval(()=>{if(muted){stopAlarm();return}sirenBurst()},1150);
  try{if(userGestured&&navigator.vibrate)navigator.vibrate([400,150,400,150,400])}catch(e){}
 }
 function stopAlarm(){
- alarmOn=false;if(alarmTimer){clearInterval(alarmTimer);alarmTimer=null}
+alarmOn=false;try{stopCustomTone('alarm')}catch(e){}if(alarmTimer){clearInterval(alarmTimer);alarmTimer=null}
  try{if(userGestured&&navigator.vibrate)navigator.vibrate(0)}catch(e){}
 }
 function beep(){startAlarm()}
+async function previewTone(kind){
+ initToneSelects();
+const id=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc').value,vol=Number(document.getElementById('setToneVol').value)/100;
+ userGestured=true;
+ if(id==='custom'){ stopCustomTone(kind==='alarm'?'alarm':'bc'); if(playCustomTone(kind==='alarm'?'alarm':'bc',vol,1,false)) return; }
+ const A=kind==='alarm'?getAlarmCtx():(typeof bcCtxGet==='function'?bcCtxGet():null);
+ if(!A) return;
+ try{await A.resume();}catch(_){}
+ playPreset(A,id,vol);
+}
 const alarmAcked=new Set();
 setInterval(()=>safe(()=>{let anyOver=false;
  (breaksList||[]).filter(x=>!x.end_time).forEach(x=>{const al=Number(x.allowed_minutes||0);if(!al)return;
@@ -10870,7 +11062,7 @@ async function spSheet(action,x){
 async function spSyncAll(){
  await loadSheetsConfig();
  if(!SP_SHEETS_WEBHOOK){spMsg('رابط الشيت غير مضبوط في الإعدادات.');return;}
- if(!spCan()||!confirm('إرسال كل السجل ('+spRows.length+' طلب) للشيت؟ الطلبات الموجودة تتحدّث ولا تتكرر.')) return;
+ if(!spCan()||!await uiConfirm('إرسال كل السجل ('+spRows.length+' طلب) للشيت؟ الطلبات الموجودة تتحدّث ولا تتكرر.')) return;
  const all=spRows.slice().reverse();
  for(let i=0;i<all.length;i+=150){spSheet('bulk',all.slice(i,i+150));await new Promise(r=>setTimeout(r,1500));}
  spMsg('✓ تم إرسال '+all.length+' طلب للشيت.');
@@ -10878,7 +11070,7 @@ async function spSyncAll(){
 let spRows=[], spChannel=null, spShown=150;
 function spApplyHidden(h){
  document.querySelectorAll('#sponsoredCard .toolbar,#sponsoredCard .table-wrap,#spSheetRes').forEach(el=>{el.style.display=h?'none':'';});
- const b=document.getElementById('spToggleBtn');if(b)b.textContent=h?'👁️ إظهار القائمة':'🙈 إخفاء القائمة';
+ const b=document.getElementById('spToggleBtn');if(b)b.innerHTML=eyeIcon(!h)+(h?'إظهار القائمة':'إخفاء القائمة');
 }
 function spToggleList(){
  const h=!(localStorage.getItem('sp_list_hidden')==='1');
@@ -10987,7 +11179,7 @@ async function spSubmit(ev,wa){
 }
 async function spPay(id){
  const r=spRows.find(x=>String(x.id)===String(id));if(!r||r.status==='paid') return;
- if(!confirm('تأكيد تسديد الطلب '+r.order_number+' للمطعم '+r.restaurant_name+'؟')) return;
+ if(!await uiConfirm('تأكيد تسديد الطلب '+r.order_number+' للمطعم '+r.restaurant_name+'؟')) return;
  const {data,error}=await supabaseClient.rpc('confirm_sponsored_payment',{p_id:r.id});
  if(error){spMsg('تعذر تأكيد التسديد: '+(error.message||''));return;}
  if(data&&data.id) Object.assign(r,data);else await loadSponsored();
@@ -11008,14 +11200,14 @@ async function spEdit(id){
 }
 async function spDel(id){
  if(!spCan()) return;const r=spRows.find(x=>String(x.id)===String(id));if(!r) return;
- if(!confirm('حذف الطلب '+r.order_number+'؟')) return;
+ if(!await uiConfirm('حذف الطلب '+r.order_number+'؟')) return;
  const {data,error}=await supabaseClient.from('sponsored_orders').delete().eq('id',r.id).select('id');
  if(error||!data||!data.length){spMsg('تعذر الحذف: '+((error&&error.message)||'لا توجد صلاحية'));return;}
  spRows=spRows.filter(x=>x!==r);spSheet('delete',{id:r.id});spFillLists();spRender();spMsg('✓ تم الحذف.');
 }
 async function spClear(){
  if(!spCan()) return;
- if(!confirm('تصفير سجل الطلبات المكفولة بالكامل؟ لا يمكن التراجع.')) return;
+ if(!await uiConfirm('تصفير سجل الطلبات المكفولة بالكامل؟ لا يمكن التراجع.')) return;
  const {error}=await supabaseClient.from('sponsored_orders').delete().gte('id',1);
  if(error){spMsg('تعذر التصفير: '+error.message);return;}
  spRows=[];spSheet('clear');spFillLists();spRender();spMsg('تم تصفير السجل.');
@@ -11447,7 +11639,7 @@ function nwEdit(id){
 async function nwDelPost(id){
  if(!nwCan()&&!nwOwnPost(id))return;
  const p=nwPosts.find(x=>String(x.id)===String(id));if(!p)return;
- if(!confirm('حذف هذا الخبر مع كل تعليقاته؟'))return;
+ if(!await uiConfirm('حذف هذا الخبر مع كل تعليقاته؟'))return;
  const {data,error}=await supabaseClient.from('news_posts').delete().eq('id',p.id).select('id');
  if(error||!data||!data.length){nwMsg('تعذر الحذف: '+((error&&error.message)||'لا توجد صلاحية'));return;}
  nwPosts=nwPosts.filter(x=>x!==p);delete nwComments[String(p.id)];nwOpen.delete(String(p.id));
@@ -11471,7 +11663,7 @@ async function nwSend(pid){
 async function nwDelComment(id,pid){
  const list=nwComments[String(pid)]||[],c=list.find(x=>String(x.id)===String(id));if(!c)return;
  if(!((c.author_id&&c.author_id===nwMe())||nwCan()))return;
- if(!confirm('حذف هذا التعليق؟'))return;
+ if(!await uiConfirm('حذف هذا التعليق؟'))return;
  const {data,error}=await supabaseClient.from('news_comments').delete().eq('id',c.id).select('id');
  if(error||!data||!data.length){nwMsg('تعذر حذف التعليق: '+((error&&error.message)||'لا توجد صلاحية'));return;}
  nwComments[String(pid)]=list.filter(x=>x!==c);nwSig='';nwRender();
@@ -11589,9 +11781,14 @@ function bcPlay(urgent){
  const c=bcCtxGet();if(!c)return;
  const go=()=>{
   if(Date.now()-bcLastPlay<700)return;bcLastPlay=Date.now();bcPending=false;
-  const t=c.currentTime+0.05;
-  if(urgent){for(let i=0;i<6;i++)bcBeep(c,t+i*0.5,i%2?660:988,0.42,0.55);}
-  else{bcBeep(c,t,880,0.35,0.4);bcBeep(c,t+0.4,1175,0.55,0.4);}
+const t=c.currentTime+0.05,vol=(SYS_SET.toneVolume||100)/100,tid=SYS_SET.toneBroadcast||'chime';
+if(tid==='custom'&&playCustomTone('bc',vol,urgent?3:1,false)){
+    /* نغمة مخصصة مرفوعة */
+   }else if(tid==='chime'||tid==='custom'){
+    if(urgent){for(let i=0;i<6;i++)bcBeep(c,t+i*0.5,i%2?660:988,0.42,Math.max(0.0002,0.55*vol));}
+    else{bcBeep(c,t,880,0.35,Math.max(0.0002,0.4*vol));bcBeep(c,t+0.4,1175,0.55,Math.max(0.0002,0.4*vol));}
+   }else if(urgent){for(let r=0;r<3;r++)playPreset(c,tid,vol,t+r*1.2);}
+   else playPreset(c,tid,vol,t);
   try{if(navigator.vibrate)navigator.vibrate(urgent?[300,150,300,150,300]:[250]);}catch(e){}
  };
  if(c.state==='running')go();
@@ -11657,7 +11854,7 @@ let bcReads={};
 function bcShowReads(id){const n=bcReads[id]||[];alert(n.length?('اطلع على التنبيه ('+n.length+'):\n\n'+n.join('\n')):'لم يضغط أحد «تم الاطلاع» بعد.');}
 function bcRenderList(){
  const box=document.getElementById('bcList');if(!box)return;
- box.innerHTML=bcRows.length?bcRows.map(a=>'<div class="bc-item'+(a.urgent?' urgent':'')+'"><div class="bc-body"><div class="bc-txt">'+(a.urgent?'🚨 ':'')+esc(a.message)+(a.image_url?' 🖼️':'')+((a.target_employee_ids&&a.target_employee_ids.length)?' 🎯 '+a.target_employee_ids.length+' موظف':'')+'</div><div class="bc-sm">'+esc(a.author_name||'')+' · '+esc(bcWhen(a.created_at))+' · <a href="#" onclick="bcShowReads('+Number(a.id)+');return false" style="color:#60a5fa">👁 '+((bcReads[a.id]||[]).length)+' اطلعوا</a></div></div>'
+ box.innerHTML=bcRows.length?bcRows.map(a=>'<div class="bc-item'+(a.urgent?' urgent':'')+'"><div class="bc-body"><div class="bc-txt">'+(a.urgent?'🚨 ':'')+esc(a.message)+(a.image_url?' 🖼️':'')+((a.target_employee_ids&&a.target_employee_ids.length)?' 🎯 '+a.target_employee_ids.length+' موظف':'')+'</div><div class="bc-sm">'+esc(a.author_name||'')+' · '+esc(bcWhen(a.created_at))+' · <a href="#" onclick="bcShowReads('+Number(a.id)+');return false" style="color:#60a5fa">'+eyeIcon(false)+((bcReads[a.id]||[]).length)+' اطلعوا</a></div></div>'
   +'<button type="button" class="bc-del" title="حذف" onclick="bcDelete('+Number(a.id)+')">🗑️</button></div>').join(''):'<div class="muted">لم يُرسل أي تنبيه بعد.</div>';
 }
 async function bcLoadList(){
@@ -11735,7 +11932,7 @@ async function bcSend(){
   const targets=bcToMode()==='some'?[...bcSel]:[];
   if(bcToMode()==='some'&&!targets.length){bcMsg('اختر موظفاً واحداً على الأقل.');return;}
  const urgent=document.getElementById('bcUrgent').checked;
- if(!confirm(targets.length?('إرسال هذا التنبيه الآن إلى '+targets.length+' موظف محدد (مع صوت)؟'):'إرسال هذا التنبيه الآن لكل الموظفين (مع صوت)؟'))return;
+ if(!await uiConfirm(targets.length?('إرسال هذا التنبيه الآن إلى '+targets.length+' موظف محدد (مع صوت)؟'):'إرسال هذا التنبيه الآن لكل الموظفين (مع صوت)؟'))return;
  const btn=document.getElementById('bcSendBtn');btn.disabled=true;
  try{
   const row={message:msg,urgent,author_id:bcMe(),author_name:bcName()};
@@ -11755,7 +11952,7 @@ async function bcSend(){
 }
 async function bcDelete(id){
  if(!isManagement())return;
- if(!confirm('حذف هذا التنبيه من القائمة؟'))return;
+ if(!await uiConfirm('حذف هذا التنبيه من القائمة؟'))return;
  const {data,error}=await supabaseClient.from('broadcast_alerts').delete().eq('id',id).select('id');
  if(error||!data||!data.length){bcMsg('تعذر الحذف: '+((error&&error.message)||'لا توجد صلاحية'));return;}
  bcRows=bcRows.filter(x=>Number(x.id)!==Number(id));bcRenderList();
@@ -12063,6 +12260,48 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
  }
  fr.addEventListener('load',sync);
  setInterval(sync,500);
+})();
+</script>
+<script>
+/* ===== شريط «الاستراحة الحالية»: يظهر بكل الأقسام لمن هو على استراحة وكم باقي ===== */
+(function(){
+ const TYPE_NAME={smoking:'تدخين',dinner:'عشاء',emergency:'طارئة',authorized:'مصرّحة'};
+ let el=null;
+ const esc2=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function ensure(){
+  if(el) return el;
+  el=document.createElement('div');el.id='breakNowBar';
+  el.style.cssText='position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:9000;display:none;flex-direction:column;gap:6px;width:max-content;max-width:min(560px,calc(100vw - 20px));pointer-events:none;direction:rtl;font-family:inherit';
+  document.body.appendChild(el);return el;
+ }
+ function nameOf(id){
+  const list=(typeof allEmployeesList!=='undefined'&&allEmployeesList.length)?allEmployeesList:((typeof employeesList!=='undefined')?employeesList:[]);
+  const e=list.find(x=>Number(x.id)===Number(id));return e?e.name:'موظف';
+ }
+ function mmss(sec){sec=Math.max(0,Math.floor(sec));return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');}
+ function tick(){
+  try{
+   const bar=ensure();
+   const on=typeof currentUser!=='undefined'&&currentUser&&typeof SYS_SET!=='undefined'&&SYS_SET.showBreakBar!==false&&typeof breaksList!=='undefined';
+   if(!on){bar.style.display='none';return;}
+   const act=(breaksList||[]).filter(b=>!b.end_time&&b.start_time);
+   if(!act.length){bar.style.display='none';bar.innerHTML='';return;}
+   const me=Number((typeof currentProfile!=='undefined'&&currentProfile&&currentProfile.employee_id)||0);
+   bar.innerHTML=act.map(b=>{
+    const lp=(typeof breakLeftParts==='function')?breakLeftParts(b):null;
+    const over=!!(lp&&lp.pct>=100),mine=!!me&&Number(b.employee_id)===me;
+    const typ=TYPE_NAME[b.break_type]||((typeof BREAK_RULES!=='undefined'&&BREAK_RULES[b.break_type])?BREAK_RULES[b.break_type].name:'استراحة');
+    const time=lp?lp.text:'منذ '+mmss((Date.now()-new Date(b.start_time).getTime())/1000);
+    const color=over?'#e5484d':mine?'#3b82f6':'#f0951a';
+    return '<div style="display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:12px;background:var(--surface,#121b2e);color:var(--text,#e8eefb);border:1px solid rgba(128,128,128,.35);border-inline-start:5px solid '+color+';box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:14px">'
+     +'<span style="font-weight:800">'+(mine?'استراحتك':esc2(nameOf(b.employee_id)))+'</span>'
+     +'<span style="opacity:.8">'+esc2(typ)+'</span>'
+     +'<span style="margin-inline-start:auto;font-variant-numeric:tabular-nums;font-weight:800;color:'+color+'">'+esc2(time)+'</span></div>';
+   }).join('');
+   bar.style.display='flex';
+  }catch(e){}
+ }
+ setInterval(tick,1000);
 })();
 </script>
 <script>
@@ -12922,7 +13161,7 @@ if(!dbOk&&mgr()&&!$('blMsg').textContent) msg('⚠️ تعذر قراءة الق
  document.addEventListener('click',async e=>{
   const b=e.target.closest&&e.target.closest('[data-bl-del]');if(!b||!mgr()) return;
   const id=b.getAttribute('data-bl-del'),it=BL.find(x=>String(x.id)===id);if(!it) return;
-  if(!confirm('إزالة الحظر عن الكابتن "'+it.name+'"؟')) return;
+  if(!await uiConfirm('إزالة الحظر عن الكابتن "'+it.name+'"؟')) return;
   await mutate(c=>c.filter(x=>String(x.id)!==id));
   try{writeManagementLog('إزالة كابتن من الحظر (كفالة)',null,it.name,'—').catch(()=>{});}catch(_){}
  });
@@ -13010,13 +13249,13 @@ if(!dbOk&&mgr()&&!$('blMsg').textContent) msg('⚠️ تعذر قراءة الق
    const from=$('admLvFrom').value,to=$('admLvTo').value;
    if(!from||!to) return toast('حدد تاريخ البداية والنهاية');
    const days=leaveDaysBetween(from,to);if(!days) return toast('تاريخ النهاية يجب أن يكون بعد البداية');
-   if(days>st.remainingDays&&!confirm(`المدة (${days} يوم) أكثر من رصيد ${emp.name} المتبقي (${st.remainingDays} يوم). متابعة؟`)) return;
+   if(days>st.remainingDays&&!await uiConfirm(`المدة (${days} يوم) أكثر من رصيد ${emp.name} المتبقي (${st.remainingDays} يوم). متابعة؟`)) return;
    Object.assign(row,{start_date:from,end_date:to,days});
   }else{
    const d=$('admLvZDate').value,f=$('admLvZFrom').value,t=$('admLvZTo').value;
    if(!d||!f||!t) return toast('حدد التاريخ ووقت البداية والنهاية');
    const hours=zamaniaHours(f,t);if(!hours) return toast('وقت النهاية يجب أن يكون بعد البداية');
-   if(hours>st.remainingHours&&!confirm(`الساعات (${fmtHours(hours)}) أكثر من رصيد ${emp.name} المتبقي (${fmtHours(st.remainingHours)}). متابعة؟`)) return;
+   if(hours>st.remainingHours&&!await uiConfirm(`الساعات (${fmtHours(hours)}) أكثر من رصيد ${emp.name} المتبقي (${fmtHours(st.remainingHours)}). متابعة؟`)) return;
    Object.assign(row,{start_date:d,end_date:d,from_time:f,to_time:t,hours});
   }
   const {data,error}=await supabaseClient.from('leave_requests').insert(row).select().single();
