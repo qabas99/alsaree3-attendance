@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-04.6">
+<meta name="app-build" content="2026-12-04.9">
 <script>
 /* ===== مكتبة النغمات (تُضبط من الإعدادات) ===== */
 window.TONE_PRESETS={
@@ -24,6 +24,37 @@ function playPreset(A,id,vol,when){
   o.connect(g);g.connect(A.destination);o.start(t0+n[2]);o.stop(t0+n[2]+n[3]+0.05);});
 }
 
+
+/* ===== تشغيل بديل: يولّد ملف WAV ويشغّله بعنصر <audio> (يشتغل حتى لو WebAudio محجوب) ===== */
+window.__wavCache={};
+window.toneWavUrl=function(id,vol){
+ vol=vol==null?1:vol;
+ var key=id+'|'+Math.round(vol*100);if(window.__wavCache[key]) return window.__wavCache[key];
+ var notes=id==='siren'?[['square',1480,0,.25,.5],['square',980,.25,.25,.5],['square',1480,.5,.25,.5],['square',980,.75,.25,.5]]:(window.TONE_PRESETS[id]||window.TONE_PRESETS.chime).notes;
+ var sr=22050,total=0;notes.forEach(function(n){total=Math.max(total,n[2]+n[3]+0.05);});
+ var len=Math.ceil(total*sr),data=new Float32Array(len);
+ notes.forEach(function(n){
+  var type=n[0],f=n[1],st=n[2],d=n[3],g=n[4],s0=Math.floor(st*sr),s1=Math.min(len,Math.floor((st+d)*sr));
+  for(var i=s0;i<s1;i++){
+   var t=(i-s0)/sr,ph=(t*f)%1,w;
+   if(type==='sine') w=Math.sin(2*Math.PI*ph); else if(type==='triangle') w=4*Math.abs(ph-0.5)-1; else if(type==='square') w=ph<0.5?1:-1; else w=2*ph-1;
+   data[i]+=w*Math.min(1,t/0.02)*(t<0.02?1:Math.pow(0.0001,(t-0.02)/Math.max(0.01,d-0.02)))*g;
+  }
+ });
+ var peak=0;for(var q=0;q<len;q++){var aa=Math.abs(data[q]);if(aa>peak)peak=aa;}
+ var norm=peak>0?(0.85*vol/peak):0;for(var z=0;z<len;z++)data[z]*=norm;
+ var buf=new ArrayBuffer(44+len*2),v=new DataView(buf);
+ function str(o,t){for(var k=0;k<t.length;k++)v.setUint8(o+k,t.charCodeAt(k));}
+ str(0,'RIFF');v.setUint32(4,36+len*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+ v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len*2,true);
+ for(var j=0;j<len;j++){var x=Math.max(-1,Math.min(1,data[j]));v.setInt16(44+j*2,x<0?x*0x8000:x*0x7FFF,true);}
+ var url=URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
+ window.__wavCache[key]=url;return url;
+};
+window.playToneWav=function(id,vol){
+ var a=new Audio(window.toneWavUrl(id,vol));a.volume=1;
+ return a.play();
+};
 /* ===== نغمات مخصصة: ملف صوتي يرفعه الإدارة ويُحفظ بـ Supabase ويُطبَّق على كل الموظفين ===== */
 window.CUSTOM_TONES={alarm:null,bc:null};
 const CT_KEY={alarm:'tone_alarm_audio',bc:'tone_bc_audio'},CT_MAX_BYTES=350*1024,CT_MAX_SEC=20;
@@ -120,12 +151,12 @@ window.eyeIcon=function(off){
   ov.style.cssText='position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(8,12,24,.62);backdrop-filter:blur(3px);direction:rtl';
   const box=document.createElement('div');
   box.setAttribute('role','alertdialog');box.setAttribute('aria-modal','true');
-  box.style.cssText='width:min(440px,100%);max-height:86vh;overflow:auto;background:var(--surface,#fff);color:var(--text,#1d2733);border:1px solid rgba(128,128,128,.35);border-radius:18px;padding:22px 22px 18px;box-shadow:0 24px 60px rgba(0,0,0,.45);font-family:inherit;text-align:center';
+  box.style.cssText='width:min(440px,100%);max-height:86vh;overflow:auto;background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,.4);border-radius:18px;padding:22px 22px 18px;box-shadow:0 24px 60px rgba(0,0,0,.45);font-family:inherit;text-align:center';
   const icon=document.createElement('div');icon.textContent=danger?'⚠️':'❓';icon.style.cssText='font-size:34px;line-height:1;margin-bottom:10px';
   const body=document.createElement('div');body.textContent=text.replace(/^⚠️\s*/,'');body.style.cssText='white-space:pre-line;font-size:15px;line-height:1.85;font-weight:600;margin-bottom:18px';
   const row=document.createElement('div');row.style.cssText='display:flex;gap:10px;justify-content:center;flex-wrap:wrap';
   const mk=(label,bg,fg)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='min-width:120px;padding:10px 18px;border:0;border-radius:12px;font-weight:800;font-size:14px;cursor:pointer;font-family:inherit;background:'+bg+';color:'+fg;return b;};
-  const yes=mk('تأكيد',danger?'#dc2626':'#2563eb','#fff'),no=mk('إلغاء','rgba(128,128,128,.22)','inherit');
+  const yes=mk('تأكيد',danger?'#dc2626':'#2563eb','#fff'),no=mk('إلغاء','rgba(148,163,184,.28)','#f8fafc');
   row.append(yes,no);box.append(icon,body,row);ov.appendChild(box);document.body.appendChild(ov);
   const prevFocus=document.activeElement;
   const done=v=>{document.removeEventListener('keydown',onKey,true);ov.remove();try{prevFocus&&prevFocus.focus&&prevFocus.focus();}catch(_){}resolve(v);};
@@ -2921,6 +2952,7 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
       <input id="setToneVol" type="range" min="10" max="100" step="5" value="100" oninput="document.getElementById('setToneVolOut').textContent=this.value+'%'"></label>
     </div>
     <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveSystemSettings()">💾 حفظ النغمات</button></div>
+    <div id="toneDiag" class="muted" style="font-size:12px;line-height:1.8"></div>
 <small class="muted">ارفع ملف صوتي (mp3/wav/ogg، حتى 350 ك.ب ومدة 20 ثانية) فيُحفظ بقاعدة البيانات وينطبق على كل الموظفين بعد رفعه. «تجربة» تشغّل النغمة المختارة بالمستوى الحالي قبل الحفظ. الصوت يحتاج أن يكون جهاز الموظف غير مكتوم، وأن يكون ضغط على الصفحة مرة وحدة على الأقل.</small>
    </div>
   </details>
@@ -7729,6 +7761,9 @@ function isShiftEndWindow(){
  if(!(end<start)) return false;
  return h>=end&&h<start;
 }
+document.addEventListener('click',function(e){
+ if(e.target.closest&&e.target.closest('#tsNav button[data-id="sets"]')) setTimeout(function(){try{initToneSelects();fillSystemSettings();}catch(_){}},0);
+});
 function openSettingsTab(){
  const b=document.querySelector('#tsNav button[data-id="sets"]');
  if(b) b.click();
@@ -10978,8 +11013,13 @@ function getAlarmCtx(){
 ['click','touchstart','keydown'].forEach(ev=>document.addEventListener(ev,()=>{userGestured=true;safe(getAlarmCtx)},{passive:true}));
 // صفارة إنذار: نغمة حادة تتناوب بين تردّدين مع موجة مربّعة وصوت عالٍ
 function sirenBurst(){
- const A=getAlarmCtx();if(!A||A.state!=='running')return;
- playPreset(A,SYS_SET.toneAlarm,(SYS_SET.toneVolume||100)/100);
+ const vol=(SYS_SET.toneVolume||100)/100,A=getAlarmCtx();
+ if(!A||A.state!=='running'){
+  /* WebAudio غير جاهز (محجوب/معلّق): شغّل نفس النغمة بالطريقة البديلة */
+  if(userGestured){try{const pid=(SYS_SET.toneAlarm==='custom')?'siren':SYS_SET.toneAlarm;playToneWav(pid,vol).catch(()=>{});}catch(e){}}
+  return;
+ }
+ playPreset(A,SYS_SET.toneAlarm,vol);
 }
 function sirenWave(A,vol,when){
 const t0=when||A.currentTime,o=A.createOscillator(),o2=A.createOscillator(),g=A.createGain();
@@ -11007,14 +11047,40 @@ alarmOn=false;try{stopCustomTone('alarm')}catch(e){}if(alarmTimer){clearInterval
 function beep(){startAlarm()}
 async function previewTone(kind){
  initToneSelects();
-const id=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc').value,vol=Number(document.getElementById('setToneVol').value)/100;
+ const d=document.getElementById('toneDiag');
+ const sel=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc');
+ const id=sel.value,vol=Number(document.getElementById('setToneVol').value)/100;
  userGestured=true;
- if(id==='custom'){ stopCustomTone(kind==='alarm'?'alarm':'bc'); if(playCustomTone(kind==='alarm'?'alarm':'bc',vol,1,false)) return; }
- const A=kind==='alarm'?getAlarmCtx():(typeof bcCtxGet==='function'?bcCtxGet():null);
- if(!A) return;
- try{await A.resume();}catch(_){}
- playPreset(A,id,vol);
+ let msg='',err='';
+ try{
+  if(id==='custom'){
+   const k=kind==='alarm'?'alarm':'bc';stopCustomTone(k);
+   if(playCustomTone(k,vol,1,false)){ if(d) d.textContent='تشغيل النغمة المخصصة | المستوى '+Math.round(vol*100)+'%'; return; }
+   err='النغمة المخصصة غير محمّلة';
+  }
+  if(!err){
+   const A=kind==='alarm'?getAlarmCtx():(typeof bcCtxGet==='function'?bcCtxGet():null);
+   if(!A) err='هذا المتصفح لا يدعم الصوت (AudioContext)';
+   else{
+    try{await A.resume();}catch(e){err='resume: '+(e&&e.message||e);}
+    const t0=A.currentTime;
+    playPreset(A,id,vol);
+    await new Promise(r=>setTimeout(r,260));
+    const alive=A.state==='running'&&A.currentTime>t0+0.05;
+    msg='حالة الصوت: '+A.state+(alive?' (يعمل)':' (لا يتقدم)')+' | النغمة: '+id+' | المستوى: '+Math.round(vol*100)+'%'+(muted?' | ⚠️ الصوت مكتوم من زر الجرس أعلى الصفحة (يمنع الإنذار الفعلي)':'');
+    if(!alive){
+     try{await playToneWav(id==='custom'?'siren':id,vol);msg+=' | ⚠️ WebAudio لا يعمل بهذا الجهاز/المتصفح، شغّلتها بطريقة بديلة. إذا سمعتها فالإنذار سيستخدم نفس الطريقة.';}
+     catch(e2){err='الطريقة البديلة فشلت أيضاً: '+((e2&&e2.message)||e2)+' (غالباً المتصفح يمنع الصوت: اضغط أي مكان بالصفحة ثم جرّب)';}
+    }else{
+     msg+=' | إذا ما سمعت شي مع أن الحالة «يعمل»: تأكد من صوت الجهاز ومن أن التبويب غير مكتوم (أيقونة السماعة على التبويب).';
+    }
+   }
+  }
+ }catch(e){err=(e&&e.message)||String(e);}
+ if(d) d.textContent=err?('⚠️ تعذر التشغيل: '+err):msg;
+ if(err) try{showToast('تعذر تشغيل النغمة: '+err);}catch(_){}
 }
+window.previewTone=previewTone;   /* لازم تكون عامة لأن الزر يستدعيها من HTML */
 const alarmAcked=new Set();
 setInterval(()=>safe(()=>{let anyOver=false;
  (breaksList||[]).filter(x=>!x.end_time).forEach(x=>{const al=Number(x.allowed_minutes||0);if(!al)return;
@@ -12293,9 +12359,9 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
     const typ=TYPE_NAME[b.break_type]||((typeof BREAK_RULES!=='undefined'&&BREAK_RULES[b.break_type])?BREAK_RULES[b.break_type].name:'استراحة');
     const time=lp?lp.text:'منذ '+mmss((Date.now()-new Date(b.start_time).getTime())/1000);
     const color=over?'#e5484d':mine?'#3b82f6':'#f0951a';
-    return '<div style="display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:12px;background:var(--surface,#121b2e);color:var(--text,#e8eefb);border:1px solid rgba(128,128,128,.35);border-inline-start:5px solid '+color+';box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:14px">'
-     +'<span style="font-weight:800">'+(mine?'استراحتك':esc2(nameOf(b.employee_id)))+'</span>'
-     +'<span style="opacity:.8">'+esc2(typ)+'</span>'
+    return '<div style="display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:12px;background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,.4);border-inline-start:5px solid '+color+';box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:14px">'
+     +'<span style="font-weight:800;color:#ffffff;font-size:15px">'+(mine?'استراحتك':esc2(nameOf(b.employee_id)))+'</span>'
+     +'<span style="color:#cbd5e1;font-weight:600">'+esc2(typ)+'</span>'
      +'<span style="margin-inline-start:auto;font-variant-numeric:tabular-nums;font-weight:800;color:'+color+'">'+esc2(time)+'</span></div>';
    }).join('');
    bar.style.display='flex';
