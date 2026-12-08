@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-04.9">
+<meta name="app-build" content="2026-12-04.12">
 <script>
 /* ===== مكتبة النغمات (تُضبط من الإعدادات) ===== */
 window.TONE_PRESETS={
@@ -24,6 +24,17 @@ function playPreset(A,id,vol,when){
   o.connect(g);g.connect(A.destination);o.start(t0+n[2]);o.stop(t0+n[2]+n[3]+0.05);});
 }
 
+
+window.sirenWave=function(A,vol,when){
+const t0=when||A.currentTime,o=A.createOscillator(),o2=A.createOscillator(),g=A.createGain();
+ o.type='square';o2.type='sawtooth';
+ for(let i=0;i<4;i++){const t=t0+i*0.25;
+  o.frequency.setValueAtTime(i%2?980:1480,t);o2.frequency.setValueAtTime((i%2?980:1480)*1.01,t);}
+g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(Math.max(0.0002,0.5*vol),t0+0.02);
+g.gain.setValueAtTime(Math.max(0.0002,0.5*vol),t0+0.95);g.gain.exponentialRampToValueAtTime(0.0001,t0+1.0);
+ o.connect(g);o2.connect(g);g.connect(A.destination);
+ o.start(t0);o2.start(t0);o.stop(t0+1.02);o2.stop(t0+1.02);
+};
 
 /* ===== تشغيل بديل: يولّد ملف WAV ويشغّله بعنصر <audio> (يشتغل حتى لو WebAudio محجوب) ===== */
 window.__wavCache={};
@@ -56,8 +67,8 @@ window.playToneWav=function(id,vol){
  return a.play();
 };
 /* ===== نغمات مخصصة: ملف صوتي يرفعه الإدارة ويُحفظ بـ Supabase ويُطبَّق على كل الموظفين ===== */
-window.CUSTOM_TONES={alarm:null,bc:null};
-const CT_KEY={alarm:'tone_alarm_audio',bc:'tone_bc_audio'},CT_MAX_BYTES=350*1024,CT_MAX_SEC=20;
+window.CUSTOM_TONES={alarm:null,bc:null,rec:null};
+const CT_KEY={alarm:'tone_alarm_audio',bc:'tone_bc_audio',rec:'tone_rec_audio'},CT_MAX_BYTES=350*1024,CT_MAX_SEC=20;
 window.initToneSelects=function(){
  [['alarm','setToneAlarm'],['bc','setToneBc']].forEach(function(pair){
   var kind=pair[0],sel=document.getElementById(pair[1]);if(!sel) return;
@@ -70,6 +81,17 @@ window.initToneSelects=function(){
   var info=document.getElementById(pair[1]+'CustomInfo');
   if(info) info.textContent=c?('المرفوعة حالياً: '+c.name+' ('+Math.round((c.size||0)/1024)+' ك.ب)'):'لا توجد نغمة مخصصة مرفوعة.';
  });
+ /* نغمة التذكير الدوري */
+ var rs=document.getElementById('recTone');
+ if(rs){
+  var keep2=rs.value,rc=window.CUSTOM_TONES.rec;
+  var h2='<option value="default">🔔 نفس نغمة تنبيهات الإدارة</option>'+Object.keys(window.TONE_PRESETS).map(function(k){return '<option value="'+k+'">'+window.TONE_PRESETS[k].name+'</option>';}).join('');
+  if(rc) h2+='<option value="custom_rec">🎧 نغمة مخصصة: '+String(rc.name||'').replace(/[<>&"]/g,'')+'</option>';
+  if(rs.innerHTML!==h2) rs.innerHTML=h2;
+  if(keep2&&Array.prototype.some.call(rs.options,function(o){return o.value===keep2;})) rs.value=keep2;
+  var ri=document.getElementById('recToneCustomInfo');
+  if(ri) ri.textContent=rc?('المرفوعة حالياً: '+rc.name+' ('+Math.round((rc.size||0)/1024)+' ك.ب)'):'لا توجد نغمة مخصصة مرفوعة.';
+ }
 };
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',window.initToneSelects); else window.initToneSelects();
 
@@ -113,6 +135,7 @@ window.uploadCustomTone=async function(kind,input){
   const a=new Audio(dataUrl);a.preload='auto';
   window.CUSTOM_TONES[kind]={name:f.name,size:f.size,data:dataUrl,audio:a};
   window.initToneSelects();
+  if(kind==='rec'){const rs=document.getElementById('recTone');if(rs) rs.value='custom_rec';showToast('تم رفع نغمة التذكير ✅ تُستخدم عند اختيارها لتذكير');return;}
   const sel=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc');if(sel) sel.value='custom';
   await saveSystemSettings();   /* تُطبَّق على كل الموظفين فوراً */
   showToast('تم رفع النغمة وتطبيقها لكل الموظفين ✅');
@@ -126,6 +149,7 @@ window.removeCustomTone=async function(kind){
   const {error}=await supabaseClient.from('app_settings').delete().eq('key',CT_KEY[kind]);
   if(error){showToast('تعذر الحذف: '+(error.message||''));return;}
   stopCustomTone(kind);window.CUSTOM_TONES[kind]=null;window.initToneSelects();
+  if(kind==='rec'){const rs=document.getElementById('recTone');if(rs&&rs.value==='custom_rec') rs.value='default';showToast('تم حذف نغمة التذكير');return;}
   const sel=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc');if(sel&&sel.value==='custom') sel.value=kind==='alarm'?'siren':'chime';
   await saveSystemSettings();
   showToast('تم حذف النغمة المخصصة');
@@ -2046,6 +2070,19 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
 .rw-switch input{width:20px;height:20px;padding:0}
 .rw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .rw-grid label{display:grid;gap:6px;font-size:13px}
+.set-body .rw-grid{align-items:start}
+.set-body .rw-grid>label{align-content:start}
+.tone-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}
+.tone-box{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid #33445f;border-radius:12px;align-content:start}
+.tone-box>*{min-width:0;max-width:100%}
+.tone-title{font-weight:800;font-size:13px}
+.tone-actions{display:flex;gap:8px;flex-wrap:wrap}
+.tone-actions button{flex:1 1 110px;margin:0}
+.tone-box select,.tone-box input[type=file]{width:100%;box-sizing:border-box}
+.tone-box small{overflow-wrap:anywhere}
+.tone-vol{display:grid;gap:4px;padding:12px;border:1px solid #33445f;border-radius:12px}
+.tone-vol-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700}
+.tone-vol input[type=range]{display:block;width:100%;height:22px;margin:0;padding:0;background:transparent;border:0;box-shadow:none;accent-color:#2563eb}
 .bl-panel{padding:10px 12px}
 .bl-toggle{width:100%;display:flex;align-items:center;gap:10px;padding:6px 4px;background:transparent;border:0;box-shadow:none;color:inherit;cursor:pointer;text-align:start}
 .bl-toggle:hover:not(:disabled){filter:none;transform:none;background:rgba(239,68,68,.07)}
@@ -2933,23 +2970,72 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
   </details>
 
 <details class="set-sec">
+   <summary>⏰ تذكير دوري للموظفين (مثل أعداد السواق كل ساعة)</summary>
+   <div class="set-body">
+    <label style="display:grid;gap:6px;font-size:13px">نص التذكير
+     <textarea id="recMsg" rows="7" style="width:100%">📊 أرسل أعداد السواق الآن:
+rasafa_south
+rasafa_north
+karkh_north
+karkh_south
+basra
+basmaya</textarea></label>
+    <div class="rw-grid">
+     <label>يتكرر كل
+      <select id="recInt"><option value="30">30 دقيقة</option><option value="60" selected>ساعة (60 دقيقة)</option><option value="90">90 دقيقة</option><option value="120">ساعتين</option></select></label>
+     <label>من الساعة (0–23)<input id="recFrom" type="number" min="0" max="23" value="19"></label>
+     <label>إلى الساعة (0–23)<input id="recTo" type="number" min="0" max="23" value="2"></label>
+    </div>
+<div class="tone-box">
+     <div class="tone-title">🔔 نغمة هذا التذكير</div>
+     <select id="recTone" onchange="stopPreview('rec')"></select>
+     <div class="tone-actions">
+      <button type="button" class="btn-dark" data-prev="rec" onclick="previewTone('rec')">▶ تجربة</button>
+      <button type="button" class="btn-red" onclick="removeCustomTone('rec')">حذف المخصصة</button>
+     </div>
+     <input type="file" accept="audio/*" onchange="uploadCustomTone('rec',this)">
+     <small id="recToneCustomInfo" class="muted"></small>
+    </div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">
+     <label class="rw-switch"><input type="radio" name="recTarget" value="all" checked onchange="recTargetChange()"> <span>كل الموظفين</span></label>
+     <label class="rw-switch"><input type="radio" name="recTarget" value="some" onchange="recTargetChange()"> <span>موظفين أحدّدهم</span></label>
+    </div>
+    <div id="recEmpBox" style="display:none;border:1px dashed #33445f;border-radius:12px;padding:10px;max-height:220px;overflow:auto"></div>
+    <label class="rw-switch"><input type="checkbox" id="recUrgent"> <span>عاجل (تتكرر النغمة حتى يضغط الموظف «تم الاطلاع»)</span></label>
+    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="recAdd()">➕ إضافة التذكير</button><span id="recOut" class="muted" style="font-size:12px"></span></div>
+    <div id="recList"></div>
+    <small class="muted">يطلع التذكير عند الموظف بنافذة وبالنغمة المختارة بنغمات التنبيه، بالدقيقة المحددة ضمن الفترة (مثلاً 19 إلى 2 كل ساعة = عند 7 و8 ... و1). يشتغل على صفحة الموظف وهي مفتوحة. إذا الموظف فتح الصفحة بعد الموعد بأكثر من 15 دقيقة ما يطلع له تذكير متأخر. «إيقاف» يوقف التذكير عند الجميع خلال دقيقتين.</small>
+   </div>
+  </details>
+
+  <details class="set-sec">
    <summary>🔔 نغمات التنبيه</summary>
    <div class="set-body">
-    <div class="rw-grid">
-     <label>نغمة إنذار تجاوز الاستراحة
-<select id="setToneAlarm"></select>
-      <button type="button" class="btn-dark" onclick="previewTone('alarm')">▶ تجربة</button>
+    <div class="tone-grid">
+     <div class="tone-box">
+      <div class="tone-title">🚨 نغمة إنذار تجاوز الاستراحة</div>
+      <select id="setToneAlarm" onchange="stopPreview('alarm')"></select>
+      <div class="tone-actions">
+       <button type="button" class="btn-dark" data-prev="alarm" onclick="previewTone('alarm')">▶ تجربة</button>
+       <button type="button" class="btn-red" onclick="removeCustomTone('alarm')">حذف المخصصة</button>
+      </div>
       <input type="file" accept="audio/*" onchange="uploadCustomTone('alarm',this)">
       <small id="setToneAlarmCustomInfo" class="muted"></small>
-      <button type="button" class="btn-red" onclick="removeCustomTone('alarm')">حذف المخصصة</button></label>
-     <label>نغمة تنبيهات الإدارة للموظفين
-<select id="setToneBc"></select>
-      <button type="button" class="btn-dark" onclick="previewTone('bc')">▶ تجربة</button>
+     </div>
+     <div class="tone-box">
+      <div class="tone-title">📣 نغمة تنبيهات الإدارة للموظفين</div>
+      <select id="setToneBc" onchange="stopPreview('bc')"></select>
+      <div class="tone-actions">
+       <button type="button" class="btn-dark" data-prev="bc" onclick="previewTone('bc')">▶ تجربة</button>
+       <button type="button" class="btn-red" onclick="removeCustomTone('bc')">حذف المخصصة</button>
+      </div>
       <input type="file" accept="audio/*" onchange="uploadCustomTone('bc',this)">
       <small id="setToneBcCustomInfo" class="muted"></small>
-      <button type="button" class="btn-red" onclick="removeCustomTone('bc')">حذف المخصصة</button></label>
-     <label>مستوى الصوت <output id="setToneVolOut">100%</output>
-      <input id="setToneVol" type="range" min="10" max="100" step="5" value="100" oninput="document.getElementById('setToneVolOut').textContent=this.value+'%'"></label>
+     </div>
+    </div>
+    <div class="tone-vol">
+     <div class="tone-vol-head"><span>🔊 مستوى الصوت</span><output id="setToneVolOut">100%</output></div>
+     <input id="setToneVol" type="range" min="10" max="100" step="5" value="100" oninput="document.getElementById('setToneVolOut').textContent=this.value+'%'">
     </div>
     <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="saveSystemSettings()">💾 حفظ النغمات</button></div>
     <div id="toneDiag" class="muted" style="font-size:12px;line-height:1.8"></div>
@@ -7762,7 +7848,7 @@ function isShiftEndWindow(){
  return h>=end&&h<start;
 }
 document.addEventListener('click',function(e){
- if(e.target.closest&&e.target.closest('#tsNav button[data-id="sets"]')) setTimeout(function(){try{initToneSelects();fillSystemSettings();}catch(_){}},0);
+ if(e.target.closest&&e.target.closest('#tsNav button[data-id="sets"]'))setTimeout(function(){try{initToneSelects();fillSystemSettings();recRender();recLoadForce();}catch(_){}},0);
 });
 function openSettingsTab(){
  const b=document.querySelector('#tsNav button[data-id="sets"]');
@@ -11021,16 +11107,6 @@ function sirenBurst(){
  }
  playPreset(A,SYS_SET.toneAlarm,vol);
 }
-function sirenWave(A,vol,when){
-const t0=when||A.currentTime,o=A.createOscillator(),o2=A.createOscillator(),g=A.createGain();
- o.type='square';o2.type='sawtooth';
- for(let i=0;i<4;i++){const t=t0+i*0.25;
-  o.frequency.setValueAtTime(i%2?980:1480,t);o2.frequency.setValueAtTime((i%2?980:1480)*1.01,t);}
-g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(Math.max(0.0002,0.5*vol),t0+0.02);
-g.gain.setValueAtTime(Math.max(0.0002,0.5*vol),t0+0.95);g.gain.exponentialRampToValueAtTime(0.0001,t0+1.0);
- o.connect(g);o2.connect(g);g.connect(A.destination);
- o.start(t0);o2.start(t0);o.stop(t0+1.02);o2.stop(t0+1.02);
-}
 function startAlarm(){
 if(alarmOn||muted||!userGestured)return;alarmOn=true;
 if(SYS_SET.toneAlarm==='custom'&&playCustomTone('alarm',(SYS_SET.toneVolume||100)/100,1,true)){
@@ -11045,17 +11121,37 @@ alarmOn=false;try{stopCustomTone('alarm')}catch(e){}if(alarmTimer){clearInterval
  try{if(userGestured&&navigator.vibrate)navigator.vibrate(0)}catch(e){}
 }
 function beep(){startAlarm()}
+const _prev={alarm:{on:false},bc:{on:false},rec:{on:false}};
+function setPreviewBtn(kind,on){const b=document.querySelector('button[data-prev="'+kind+'"]');if(b)b.textContent=on?'⏹ إيقاف':'▶ تجربة';}
+function stopPreview(kind){
+ const p=_prev[kind];if(!p)return;
+ clearInterval(p.t);clearTimeout(p.auto);p.t=null;p.auto=null;
+ try{stopCustomTone(kind);}catch(_){}
+ if(p.wav){try{p.wav.pause();}catch(_){}p.wav=null;}
+ p.on=false;setPreviewBtn(kind,false);
+}
+window.stopPreview=stopPreview;
+function presetPeriod(id){
+ if(id==='siren') return 1150;
+ const pr=TONE_PRESETS[id];if(!pr||!pr.notes) return 1500;
+ return Math.round((Math.max.apply(null,pr.notes.map(n=>n[2]+n[3]))+0.35)*1000);
+}
 async function previewTone(kind){
+ const p=_prev[kind];
+ if(p.on){stopPreview(kind);return;}      /* الضغط الثاني = إيقاف */
  initToneSelects();
  const d=document.getElementById('toneDiag');
- const sel=document.getElementById(kind==='alarm'?'setToneAlarm':'setToneBc');
- const id=sel.value,vol=Number(document.getElementById('setToneVol').value)/100;
+ const sel=document.getElementById(kind==='alarm'?'setToneAlarm':(kind==='rec'?'recTone':'setToneBc'));
+ let id=sel.value,ck=kind;
+ if(kind==='rec'){ if(id==='default'){id=SYS_SET.toneBroadcast||'chime';ck='bc';} else if(id==='custom_rec'){id='custom';ck='rec';} }
+ const vol=Number(document.getElementById('setToneVol').value)/100;
  userGestured=true;
  let msg='',err='';
+ const started=()=>{p.on=true;setPreviewBtn(kind,true);clearTimeout(p.auto);p.auto=setTimeout(()=>stopPreview(kind),120000);};
  try{
   if(id==='custom'){
-   const k=kind==='alarm'?'alarm':'bc';stopCustomTone(k);
-   if(playCustomTone(k,vol,1,false)){ if(d) d.textContent='تشغيل النغمة المخصصة | المستوى '+Math.round(vol*100)+'%'; return; }
+   const k=ck;stopCustomTone(k);
+   if(playCustomTone(k,vol,1,true)){ started(); if(d) d.textContent='تشغيل متكرر للنغمة المخصصة | المستوى '+Math.round(vol*100)+'% | اضغط «⏹ إيقاف» لإيقافها'; return; }
    err='النغمة المخصصة غير محمّلة';
   }
   if(!err){
@@ -11068,11 +11164,16 @@ async function previewTone(kind){
     await new Promise(r=>setTimeout(r,260));
     const alive=A.state==='running'&&A.currentTime>t0+0.05;
     msg='حالة الصوت: '+A.state+(alive?' (يعمل)':' (لا يتقدم)')+' | النغمة: '+id+' | المستوى: '+Math.round(vol*100)+'%'+(muted?' | ⚠️ الصوت مكتوم من زر الجرس أعلى الصفحة (يمنع الإنذار الفعلي)':'');
-    if(!alive){
-     try{await playToneWav(id==='custom'?'siren':id,vol);msg+=' | ⚠️ WebAudio لا يعمل بهذا الجهاز/المتصفح، شغّلتها بطريقة بديلة. إذا سمعتها فالإنذار سيستخدم نفس الطريقة.';}
-     catch(e2){err='الطريقة البديلة فشلت أيضاً: '+((e2&&e2.message)||e2)+' (غالباً المتصفح يمنع الصوت: اضغط أي مكان بالصفحة ثم جرّب)';}
+    if(alive){
+     started();
+     p.t=setInterval(()=>{try{playPreset(A,id,vol);}catch(_){}},presetPeriod(id));
+     msg+=' | تشغيل متكرر: اضغط «⏹ إيقاف» لإيقافه.';
     }else{
-     msg+=' | إذا ما سمعت شي مع أن الحالة «يعمل»: تأكد من صوت الجهاز ومن أن التبويب غير مكتوم (أيقونة السماعة على التبويب).';
+     try{
+      const a=new Audio(toneWavUrl(id==='custom'?'siren':id,vol));a.loop=true;a.volume=1;await a.play();
+      p.wav=a;started();
+      msg+=' | ⚠️ WebAudio لا يعمل بهذا الجهاز/المتصفح، شغّلتها بطريقة بديلة (متكررة، اضغط «⏹ إيقاف»).';
+     }catch(e2){err='الطريقة البديلة فشلت أيضاً: '+((e2&&e2.message)||e2)+' (غالباً المتصفح يمنع الصوت: اضغط أي مكان بالصفحة ثم جرّب)';}
     }
    }
   }
@@ -11847,8 +11948,11 @@ function bcPlay(urgent){
  const c=bcCtxGet();if(!c)return;
  const go=()=>{
   if(Date.now()-bcLastPlay<700)return;bcLastPlay=Date.now();bcPending=false;
-const t=c.currentTime+0.05,vol=(SYS_SET.toneVolume||100)/100,tid=SYS_SET.toneBroadcast||'chime';
-if(tid==='custom'&&playCustomTone('bc',vol,urgent?3:1,false)){
+const t=c.currentTime+0.05,vol=(SYS_SET.toneVolume||100)/100;
+   let tid=SYS_SET.toneBroadcast||'chime',ck='bc';
+   const ov=(typeof bcCur!=='undefined'&&bcCur&&bcCur.tone&&bcCur.tone!=='default')?bcCur.tone:null;
+   if(ov){ if(ov==='custom_rec'){ if(CUSTOM_TONES.rec){tid='custom';ck='rec';} } else if(TONE_PRESETS[ov]) tid=ov; }
+   if(tid==='custom'&&playCustomTone(ck,vol,urgent?3:1,false)){
     /* نغمة مخصصة مرفوعة */
    }else if(tid==='chime'||tid==='custom'){
     if(urgent){for(let i=0;i<6;i++)bcBeep(c,t+i*0.5,i%2?660:988,0.42,Math.max(0.0002,0.55*vol));}
@@ -11897,7 +12001,7 @@ function bcShowNext(){
  let on=false;bcTitleT=setInterval(()=>{on=!on;document.title=on?'🔔 تنبيه من الإدارة':bcTitleOrig;},900);
 }
 function bcAck(){
- const a=bcCur;if(a){bcMark(a.id);try{supabaseClient.from('broadcast_reads').upsert({alert_id:Number(a.id),user_id:bcMe(),user_name:bcName()},{onConflict:'alert_id,user_id',ignoreDuplicates:true}).then(()=>{},()=>{});}catch(_){}}
+ const a=bcCur;if(a){bcMark(a.id);if(!a._local)try{supabaseClient.from('broadcast_reads').upsert({alert_id:Number(a.id),user_id:bcMe(),user_name:bcName()},{onConflict:'alert_id,user_id',ignoreDuplicates:true}).then(()=>{},()=>{});}catch(_){}}
  clearInterval(bcRepeatT);clearInterval(bcTitleT);clearTimeout(bcAutoT);
  if(bcTitleOrig){document.title=bcTitleOrig;bcTitleOrig=null;}
  const m=document.getElementById('bcModal');if(m)m.remove();
@@ -12368,6 +12472,138 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
   }catch(e){}
  }
  setInterval(tick,1000);
+})();
+</script>
+<script>
+/* ===== تذكير دوري للموظفين: يُحفظ بـ Supabase (app_settings: recurring_alerts) ويظهر عند الموظف بنافذة التنبيه ===== */
+(function(){
+ const KEY='recurring_alerts',LAST='rec_last_v1';
+ let CFG={items:[]},loadedAt=0,sel=new Set();
+ const esc2=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const $=id=>document.getElementById(id);
+ const out=t=>{const o=$('recOut');if(o)o.textContent=t||'';};
+ function bg(){
+  const o={};new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Baghdad',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).forEach(p=>o[p.type]=p.value);
+  return {date:o.year+'-'+o.month+'-'+o.day,h:Number(o.hour),m:Number(o.minute)};
+ }
+ function emps(){
+  const l=(typeof allEmployeesList!=='undefined'&&allEmployeesList.length)?allEmployeesList:((typeof employeesList!=='undefined')?employeesList:[]);
+  return l.filter(e=>e&&e.id!=null);
+ }
+ function items(d){const v=d&&d.value;return v&&Array.isArray(v.items)?v.items:[];}
+ async function load(force){
+  if(!force&&Date.now()-loadedAt<120000) return;
+  loadedAt=Date.now();
+  try{
+   const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key',KEY).maybeSingle();
+   if(error) throw error;
+   CFG={items:items(data)};
+   try{if(CFG.items.some(x=>x.tone==='custom_rec'&&((typeof isManagement==='function'&&isManagement())||mine(x)))&&!window.CUSTOM_TONES.rec) loadCustomTone('rec');}catch(_){}
+  }catch(e){console.warn('recurring load',e);}
+  render();
+ }
+ async function mutate(fn){
+  if(typeof isManagement==='function'&&!isManagement()) return false;
+  let cur=CFG.items.slice();
+  try{const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key',KEY).maybeSingle();if(!error)cur=items(data);}catch(_){}
+  const next=fn(cur);
+  const {error}=await supabaseClient.from('app_settings').upsert({key:KEY,value:{items:next},updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
+  if(error){console.warn(error);out('⚠️ تعذر الحفظ بقاعدة البيانات ('+(error.message||'')+')');return false;}
+  CFG={items:next};loadedAt=Date.now();render();out('✓ تم الحفظ');return true;
+ }
+ function toneLabel(t){
+  if(!t||t==='default') return '🔔 نغمة التنبيهات';
+  if(t==='custom_rec') return '🎧 نغمة مخصصة';
+  return (window.TONE_PRESETS&&TONE_PRESETS[t])?TONE_PRESETS[t].name:'🔔';
+ }
+ function targetsText(it){
+  if(it.target!=='some') return 'كل الموظفين';
+  const ids=(it.employeeIds||[]).map(String),l=emps();
+  const names=ids.map(i=>{const e=l.find(x=>String(x.id)===i);return e?e.name:'#'+i;});
+  return names.length?names.join('، '):'—';
+ }
+ function render(){
+  const box=$('recEmpBox');
+  if(box){
+   const l=emps();
+   box.innerHTML=l.length?l.map(e=>'<label style="display:flex;gap:8px;align-items:center;padding:4px 2px;cursor:pointer"><input type="checkbox" data-rec-emp="'+esc2(e.id)+'"'+(sel.has(String(e.id))?' checked':'')+'> <span>'+esc2(e.name)+'</span></label>').join(''):'<span class="muted">لا توجد قائمة موظفين محمّلة بعد.</span>';
+  }
+  const list=$('recList');if(!list) return;
+  list.innerHTML=CFG.items.length?CFG.items.map(it=>{
+   const first=String(it.message||'').split('\n')[0];
+   return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin-top:8px;border:1px solid #33445f;border-radius:12px;'+(it.active?'':'opacity:.65')+'">'
+    +'<div style="flex:1;min-width:220px"><b>'+esc2(first)+'</b>'+(it.urgent?' <span style="color:#ef4444">🚨 عاجل</span>':'')+' <span class="muted" style="font-size:12px">'+esc2(toneLabel(it.tone))+'</span>'
+    +'<div class="muted" style="font-size:12px;line-height:1.8">كل '+esc2(it.intervalMin)+' دقيقة | من '+esc2(it.fromHour)+' إلى '+esc2(it.toHour)+' | '+esc2(targetsText(it))+' | '+(it.active?'<b style="color:#22c55e">شغّال</b>':'<b style="color:#ef4444">متوقف</b>')+'</div></div>'
+    +'<button type="button" class="btn-dark" onclick="recToggle(\''+esc2(it.id)+'\')">'+(it.active?'⏸ إيقاف':'▶ تشغيل')+'</button>'
+    +'<button type="button" class="btn-dark" onclick="recTest(\''+esc2(it.id)+'\')">🔔 جرّبه عندي</button>'
+    +'<button type="button" class="btn-red" onclick="recDelete(\''+esc2(it.id)+'\')">🗑️ حذف</button></div>';
+  }).join(''):'<div class="muted" style="margin-top:8px">لا توجد تذكيرات مضافة.</div>';
+ }
+ window.recRender=render;
+ window.recTargetChange=function(){
+  const some=document.querySelector('input[name="recTarget"]:checked');
+  const box=$('recEmpBox');if(box) box.style.display=(some&&some.value==='some')?'':'none';
+  render();
+ };
+ document.addEventListener('change',function(e){
+  const c=e.target&&e.target.closest&&e.target.closest('[data-rec-emp]');
+  if(c){const id=String(c.getAttribute('data-rec-emp'));if(c.checked)sel.add(id);else sel.delete(id);}
+ });
+ window.recAdd=async function(){
+  const msg=($('recMsg').value||'').trim();
+  if(!msg){out('اكتب نص التذكير');return;}
+  const t=document.querySelector('input[name="recTarget"]:checked'),target=t&&t.value==='some'?'some':'all';
+  if(target==='some'&&!sel.size){out('اختر موظف واحد على الأقل');return;}
+  const n=(v,min,max,d)=>{v=Number(v);return isFinite(v)?Math.max(min,Math.min(max,Math.round(v))):d;};
+  const it={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),message:msg,intervalMin:n($('recInt').value,5,720,60),fromHour:n($('recFrom').value,0,23,19),toHour:n($('recTo').value,0,23,2),
+   target,employeeIds:target==='some'?[...sel]:[],tone:($('recTone')&&$('recTone').value)||'default',urgent:!!$('recUrgent').checked,active:true,createdAt:new Date().toISOString()};
+  if(await mutate(c=>c.concat([it]))){
+   try{writeManagementLog('إضافة تذكير دوري',null,'—',msg.split('\n')[0]).catch(()=>{});}catch(_){}
+   if(typeof showToast==='function') showToast('تمت إضافة التذكير الدوري ✅');
+  }
+ };
+ window.recToggle=async function(id){await mutate(c=>c.map(x=>String(x.id)===String(id)?Object.assign({},x,{active:!x.active}):x));};
+ window.recDelete=async function(id){
+  if(typeof uiConfirm==='function'&&!(await uiConfirm('حذف هذا التذكير الدوري؟'))) return;
+  await mutate(c=>c.filter(x=>String(x.id)!==String(id)));
+ };
+ function fire(it,key){
+  try{bcReceive({id:'rec-'+it.id+'-'+key,message:it.message,urgent:!!it.urgent,tone:it.tone||'default',author_name:'تذكير دوري',created_at:new Date().toISOString(),_local:true});}catch(e){console.warn('recurring fire',e);}
+ }
+ window.recTest=function(id){
+  const it=CFG.items.find(x=>String(x.id)===String(id));if(!it) return;
+  userGestured=true;
+  fire(it,'test-'+Date.now());
+ };
+ function mine(it){
+  const pr=(typeof currentProfile!=='undefined')?currentProfile:null;if(!pr) return false;
+  if(it.target==='some') return pr.employee_id!=null&&(it.employeeIds||[]).map(String).includes(String(pr.employee_id));
+  return pr.role==='employee';
+ }
+ function tick(){
+  try{
+   if(typeof currentUser==='undefined'||!currentUser||typeof currentProfile==='undefined'||!currentProfile) return;
+   load(false);
+   const now=bg();let last={};try{last=JSON.parse(localStorage.getItem(LAST)||'{}')||{};}catch(_){}
+   let dirty=false;
+   CFG.items.forEach(it=>{
+    if(!it.active||!mine(it)) return;
+    const iv=Math.max(5,Number(it.intervalMin)||60),from=Number(it.fromHour),to=Number(it.toHour);
+    const inWin=(from===to)?true:(from<to?(now.h>=from&&now.h<to):(now.h>=from||now.h<to));
+    if(!inWin) return;
+    const nowMin=now.h*60+now.m,slot=Math.floor(nowMin/iv)*iv,key=now.date+'|'+slot;
+    if(last[it.id]===key) return;
+    last[it.id]=key;dirty=true;
+    if(nowMin-slot>15) return;     /* فات الموعد بأكثر من 15 دقيقة: لا تنبيه متأخر */
+    fire(it,key);
+   });
+   if(dirty){try{localStorage.setItem(LAST,JSON.stringify(last));}catch(_){}}
+  }catch(e){console.warn('recurring tick',e);}
+ }
+ window.__recTick=tick;window.__recCfg=function(c){CFG=c;};
+ window.recLoadForce=function(){try{loadCustomTone('rec');}catch(_){}return load(true);};
+ setInterval(tick,20000);
+ setTimeout(tick,4000);
 })();
 </script>
 <script>
