@@ -3,7 +3,27 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-04.12">
+<meta name="app-build" content="2026-12-09.2">
+<script>
+/* ===== حفظ موثّق بجدول app_settings: يكتب ثم يقرأ السجل ويقارن، فلا يظهر «تم الحفظ» وهو ما انحفظ ===== */
+window.__canon=function(v){
+ if(Array.isArray(v)) return v.map(window.__canon);
+ if(v&&typeof v==='object'){const o={};Object.keys(v).sort().forEach(function(k){o[k]=window.__canon(v[k]);});return o;}
+ return v;
+};
+window.verifiedUpsert=async function(key,value){
+ try{
+  const row={key:key,value:value,updated_by:(typeof currentUser!=='undefined'&&currentUser)?currentUser.id:null,updated_at:new Date().toISOString()};
+  const up=await supabaseClient.from('app_settings').upsert(row);
+  if(up.error) return {ok:false,error:(up.error.message||String(up.error))+(up.error.code?' ['+up.error.code+']':'')};
+  const rd=await supabaseClient.from('app_settings').select('value').eq('key',key).maybeSingle();
+  if(rd.error) return {ok:false,error:'تعذر التحقق بعد الحفظ: '+(rd.error.message||rd.error)};
+  if(!rd.data) return {ok:false,error:'لم يُحفظ بقاعدة البيانات: السجل غير موجود بعد الحفظ. غالباً صلاحية الكتابة (RLS) على جدول app_settings.'};
+  if(JSON.stringify(window.__canon(rd.data.value))!==JSON.stringify(window.__canon(value))) return {ok:false,error:'الحفظ لم يُطبَّق بقاعدة البيانات: القيمة المخزنة غير القيمة المرسلة. غالباً صلاحية التعديل (RLS) على جدول app_settings.'};
+  return {ok:true};
+ }catch(e){return {ok:false,error:(e&&e.message)||String(e)};}
+};
+</script>
 <script>
 /* ===== مكتبة النغمات (تُضبط من الإعدادات) ===== */
 window.TONE_PRESETS={
@@ -3002,7 +3022,12 @@ basmaya</textarea></label>
     </div>
     <div id="recEmpBox" style="display:none;border:1px dashed #33445f;border-radius:12px;padding:10px;max-height:220px;overflow:auto"></div>
     <label class="rw-switch"><input type="checkbox" id="recUrgent"> <span>عاجل (تتكرر النغمة حتى يضغط الموظف «تم الاطلاع»)</span></label>
-    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn-blue" onclick="recAdd()">➕ إضافة التذكير</button><span id="recOut" class="muted" style="font-size:12px"></span></div>
+    <div id="recModeNote" class="muted" style="font-size:12px"></div>
+    <div class="actions" style="justify-content:flex-start;gap:10px;flex-wrap:wrap">
+     <button type="button" id="recSaveBtn" class="btn-blue" style="min-width:170px;font-size:15px" onclick="recSave()">💾 حفظ التذكير</button>
+     <button type="button" id="recCancelBtn" class="btn-dark" style="display:none" onclick="recCancelEdit()">إلغاء التعديل</button>
+    </div>
+    <div id="recOut" style="font-size:13px;font-weight:700;line-height:1.8"></div>
     <div id="recList"></div>
     <small class="muted">يطلع التذكير عند الموظف بنافذة وبالنغمة المختارة بنغمات التنبيه، بالدقيقة المحددة ضمن الفترة (مثلاً 19 إلى 2 كل ساعة = عند 7 و8 ... و1). يشتغل على صفحة الموظف وهي مفتوحة. إذا الموظف فتح الصفحة بعد الموعد بأكثر من 15 دقيقة ما يطلع له تذكير متأخر. «إيقاف» يوقف التذكير عند الجميع خلال دقيقتين.</small>
    </div>
@@ -7833,10 +7858,17 @@ async function saveSystemSettings(){
  const cfg={breakMinutes:{smoking:g('setBrSmoking').value,dinner:g('setBrDinner').value,emergency:g('setBrEmergency').value},smokingGap:g('setSmokeGap').value,autoSmokingViolation:g('setAutoSmoke').checked,allowEarlySmoking:g('setAllowSmoke').checked,dailyDeductionCap:g('setDailyCap').value,confirmCheckout:g('setConfirmOut').checked,exitNeedsApproval:g('setExitApproval').checked,shiftEndHour:g('setShiftEnd').value,shiftStartHour:g('setShiftStart').value,toneAlarm:g('setToneAlarm').value,toneBroadcast:g('setToneBc').value,toneVolume:g('setToneVol').value,showBreakBar:g('setBreakBar').checked};
  applySystemSettings(cfg);
  const saved={breakMinutes:{smoking:BREAK_RULES.smoking.minutes,dinner:BREAK_RULES.dinner.minutes,emergency:BREAK_RULES.emergency.minutes},smokingGap:SYS_SET.smokingGap,autoSmokingViolation:SYS_SET.autoSmokingViolation,allowEarlySmoking:SYS_SET.allowEarlySmoking,dailyDeductionCap:SYS_SET.dailyDeductionCap,confirmCheckout:SYS_SET.confirmCheckout,exitNeedsApproval:SYS_SET.exitNeedsApproval,shiftEndHour:SYS_SET.shiftEndHour,shiftStartHour:SYS_SET.shiftStartHour,toneAlarm:SYS_SET.toneAlarm,toneBroadcast:SYS_SET.toneBroadcast,toneVolume:SYS_SET.toneVolume,showBreakBar:SYS_SET.showBreakBar};
- const {error}=await supabaseClient.from('app_settings').upsert({key:'system_settings',value:saved,updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
- __sysAt=Date.now();fillSystemSettings();
- if(error){console.warn(error);if(m) m.textContent='⚠️ تعذر الحفظ لكل الأجهزة ('+(error.message||'')+')';return;}
- if(m) m.textContent='✓ تم الحفظ';
+ const vr=await verifiedUpsert('system_settings',saved);
+ __sysAt=Date.now();
+ if(!vr.ok){
+  console.warn('system settings save',vr);
+  if(m) m.textContent='⚠️ '+vr.error;
+  showToast('لم تُحفظ الإعدادات: '+vr.error);
+  await loadSystemSettings(true);   /* رجّع القيم لما هو مخزن فعلاً */
+  return;
+ }
+ fillSystemSettings();
+ if(m) m.textContent='✓ تم الحفظ وتأكدت منه من قاعدة البيانات';
  try{writeManagementLog('تعديل إعدادات الاستراحات',null,'—',JSON.stringify(saved)).catch(()=>{});}catch(_){}
  showToast('تم حفظ الإعدادات ✅');
 }
@@ -12478,10 +12510,16 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
 /* ===== تذكير دوري للموظفين: يُحفظ بـ Supabase (app_settings: recurring_alerts) ويظهر عند الموظف بنافذة التنبيه ===== */
 (function(){
  const KEY='recurring_alerts',LAST='rec_last_v1';
- let CFG={items:[]},loadedAt=0,sel=new Set();
+ let CFG={items:[]},loadedAt=0,sel=new Set(),editingId=null;
  const esc2=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const $=id=>document.getElementById(id);
- const out=t=>{const o=$('recOut');if(o)o.textContent=t||'';};
+ const out=t=>{const o=$('recOut');if(o){o.textContent=t||'';o.style.color=/^⚠️/.test(t||'')?'#ef4444':(/^✓/.test(t||'')?'#22c55e':'');}};
+ function modeUi(){
+  const b=$('recSaveBtn'),c=$('recCancelBtn'),n=$('recModeNote');
+  if(b) b.textContent=editingId?'💾 حفظ التعديلات':'💾 حفظ التذكير';
+  if(c) c.style.display=editingId?'':'none';
+  if(n) n.textContent=editingId?'✏️ أنت تعدّل تذكيراً موجوداً. عدّل الحقول ثم اضغط «حفظ التعديلات».':'تذكير جديد: عبّي الحقول ثم اضغط «حفظ التذكير». التذكيرات المحفوظة تظهر بالقائمة تحت.';
+ }
  function bg(){
   const o={};new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Baghdad',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).forEach(p=>o[p.type]=p.value);
   return {date:o.year+'-'+o.month+'-'+o.day,h:Number(o.hour),m:Number(o.minute)};
@@ -12507,9 +12545,14 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
   let cur=CFG.items.slice();
   try{const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key',KEY).maybeSingle();if(!error)cur=items(data);}catch(_){}
   const next=fn(cur);
-  const {error}=await supabaseClient.from('app_settings').upsert({key:KEY,value:{items:next},updated_by:currentUser&&currentUser.id,updated_at:new Date().toISOString()});
-  if(error){console.warn(error);out('⚠️ تعذر الحفظ بقاعدة البيانات ('+(error.message||'')+')');return false;}
-  CFG={items:next};loadedAt=Date.now();render();out('✓ تم الحفظ');return true;
+  const r=await verifiedUpsert(KEY,{items:next});
+  if(!r.ok){
+   console.warn('recurring save',r);out('⚠️ '+r.error);
+   try{showToast('لم يُحفظ التذكير: '+r.error);}catch(_){}
+   loadedAt=0;await load(true);     /* رجّع القائمة لما هو مخزن فعلاً */
+   return false;
+  }
+  CFG={items:next};loadedAt=Date.now();render();out('✓ تم الحفظ وتأكدت منه من قاعدة البيانات');return true;
  }
  function toneLabel(t){
   if(!t||t==='default') return '🔔 نغمة التنبيهات';
@@ -12534,12 +12577,13 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
    return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin-top:8px;border:1px solid #33445f;border-radius:12px;'+(it.active?'':'opacity:.65')+'">'
     +'<div style="flex:1;min-width:220px"><b>'+esc2(first)+'</b>'+(it.urgent?' <span style="color:#ef4444">🚨 عاجل</span>':'')+' <span class="muted" style="font-size:12px">'+esc2(toneLabel(it.tone))+'</span>'
     +'<div class="muted" style="font-size:12px;line-height:1.8">كل '+esc2(it.intervalMin)+' دقيقة | من '+esc2(it.fromHour)+' إلى '+esc2(it.toHour)+' | '+esc2(targetsText(it))+' | '+(it.active?'<b style="color:#22c55e">شغّال</b>':'<b style="color:#ef4444">متوقف</b>')+'</div></div>'
+    +'<button type="button" class="btn-dark" onclick="recEdit(\''+esc2(it.id)+'\')">✏️ تعديل</button>'
     +'<button type="button" class="btn-dark" onclick="recToggle(\''+esc2(it.id)+'\')">'+(it.active?'⏸ إيقاف':'▶ تشغيل')+'</button>'
     +'<button type="button" class="btn-dark" onclick="recTest(\''+esc2(it.id)+'\')">🔔 جرّبه عندي</button>'
     +'<button type="button" class="btn-red" onclick="recDelete(\''+esc2(it.id)+'\')">🗑️ حذف</button></div>';
   }).join(''):'<div class="muted" style="margin-top:8px">لا توجد تذكيرات مضافة.</div>';
  }
- window.recRender=render;
+ window.recRender=function(){render();modeUi();};
  window.recTargetChange=function(){
   const some=document.querySelector('input[name="recTarget"]:checked');
   const box=$('recEmpBox');if(box) box.style.display=(some&&some.value==='some')?'':'none';
@@ -12549,19 +12593,39 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
   const c=e.target&&e.target.closest&&e.target.closest('[data-rec-emp]');
   if(c){const id=String(c.getAttribute('data-rec-emp'));if(c.checked)sel.add(id);else sel.delete(id);}
  });
- window.recAdd=async function(){
+ window.recSave=async function(){
   const msg=($('recMsg').value||'').trim();
-  if(!msg){out('اكتب نص التذكير');return;}
+  if(!msg){out('⚠️ اكتب نص التذكير');return;}
   const t=document.querySelector('input[name="recTarget"]:checked'),target=t&&t.value==='some'?'some':'all';
-  if(target==='some'&&!sel.size){out('اختر موظف واحد على الأقل');return;}
+  if(target==='some'&&!sel.size){out('⚠️ اختر موظف واحد على الأقل');return;}
   const n=(v,min,max,d)=>{v=Number(v);return isFinite(v)?Math.max(min,Math.min(max,Math.round(v))):d;};
-  const it={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),message:msg,intervalMin:n($('recInt').value,5,720,60),fromHour:n($('recFrom').value,0,23,19),toHour:n($('recTo').value,0,23,2),
-   target,employeeIds:target==='some'?[...sel]:[],tone:($('recTone')&&$('recTone').value)||'default',urgent:!!$('recUrgent').checked,active:true,createdAt:new Date().toISOString()};
-  if(await mutate(c=>c.concat([it]))){
-   try{writeManagementLog('إضافة تذكير دوري',null,'—',msg.split('\n')[0]).catch(()=>{});}catch(_){}
-   if(typeof showToast==='function') showToast('تمت إضافة التذكير الدوري ✅');
+  const base={message:msg,intervalMin:n($('recInt').value,5,720,60),fromHour:n($('recFrom').value,0,23,19),toHour:n($('recTo').value,0,23,2),
+   target,employeeIds:target==='some'?[...sel]:[],tone:($('recTone')&&$('recTone').value)||'default',urgent:!!$('recUrgent').checked};
+  out('جارٍ الحفظ...');
+  const wasEdit=editingId;
+  const ok=wasEdit
+   ? await mutate(c=>c.map(x=>String(x.id)===String(wasEdit)?Object.assign({},x,base):x))
+   : await mutate(c=>c.concat([Object.assign({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),active:true,createdAt:new Date().toISOString()},base)]));
+  if(ok){
+   editingId=null;modeUi();
+   try{writeManagementLog(wasEdit?'تعديل تذكير دوري':'إضافة تذكير دوري',null,'—',msg.split('\n')[0]).catch(()=>{});}catch(_){}
+   if(typeof showToast==='function') showToast(wasEdit?'تم حفظ التعديلات ✅':'تم حفظ التذكير الدوري ✅');
   }
  };
+ window.recAdd=window.recSave;
+ window.recEdit=function(id){
+  const it=CFG.items.find(x=>String(x.id)===String(id));if(!it) return;
+  editingId=it.id;
+  $('recMsg').value=it.message||'';
+  const si=$('recInt');if(si){if(!Array.prototype.some.call(si.options,o=>o.value===String(it.intervalMin))){const o=document.createElement('option');o.value=String(it.intervalMin);o.textContent=it.intervalMin+' دقيقة';si.appendChild(o);}si.value=String(it.intervalMin);}
+  $('recFrom').value=it.fromHour;$('recTo').value=it.toHour;$('recUrgent').checked=!!it.urgent;
+  const tn=$('recTone');if(tn){tn.value=it.tone||'default';if(tn.value!==(it.tone||'default'))tn.value='default';}
+  const r=document.querySelector('input[name="recTarget"][value="'+(it.target==='some'?'some':'all')+'"]');if(r) r.checked=true;
+  sel=new Set((it.employeeIds||[]).map(String));
+  window.recTargetChange();modeUi();out('');
+  const f=$('recMsg');if(f&&f.scrollIntoView) f.scrollIntoView({behavior:'smooth',block:'center'});
+ };
+ window.recCancelEdit=function(){editingId=null;modeUi();out('');};
  window.recToggle=async function(id){await mutate(c=>c.map(x=>String(x.id)===String(id)?Object.assign({},x,{active:!x.active}):x));};
  window.recDelete=async function(id){
   if(typeof uiConfirm==='function'&&!(await uiConfirm('حذف هذا التذكير الدوري؟'))) return;
