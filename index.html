@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-10.1">
+<meta name="app-build" content="2026-12-12.1">
 <script>
 /* ===== حفظ موثّق بجدول app_settings: يكتب ثم يقرأ السجل ويقارن، فلا يظهر «تم الحفظ» وهو ما انحفظ ===== */
 window.__canon=function(v){
@@ -9548,11 +9548,13 @@ setInterval(
 
   if(!currentUser)
    return;
+  if(document.hidden && !(typeof currentProfile!=='undefined'&&currentProfile&&currentProfile.role==='screen'))
+   return;
 
   await loadAllData();
 
  },
- 30000
+ 180000
 );
 
 
@@ -10771,7 +10773,7 @@ if(v&&v!=='__other__'&&!isDetailRequiredReason(v)&&!isLateCloseReason(v))$('late
   window.__statsSyncing=false;renderStats();
   setTimeout(()=>{window.__statsFullBusy=false;},window.lateOrdersSource==='sheet'?60000:20000);
  };
- setInterval(()=>{try{const d=document.getElementById('lateStats');if(d&&d.open&&!document.hidden&&!window.__statsSyncing&&canStats()){loadLateOrders(true,true);}}catch(e){}},60000);
+ setInterval(()=>{try{const d=document.getElementById('lateStats');if(d&&d.open&&!document.hidden&&!window.__statsSyncing&&canStats()){loadLateOrders(true,true);}}catch(e){}},180000);
  function ensureStats(){
   let d=$('lateStats');if(d)return d;
   const wrap=document.getElementById('lateOrdersTableWrap');if(!wrap)return null;
@@ -10983,7 +10985,7 @@ if(v&&v!=='__other__'&&!isDetailRequiredReason(v)&&!isLateCloseReason(v))$('late
   $('lateRepeatList').innerHTML=hot.map(x=>`<div class="lo-rep">⚠️ مطعم «${esc(x.label)}» متأخر ${x.n} مرات خلال ساعتين <button type="button" class="lo-rep-x" data-k="${esc(x.label)}" data-n="${x.n}" aria-label="إغلاق التنبيه" style="margin-inline-start:8px;padding:0 8px;border-radius:6px;background:transparent;color:inherit;border:1px solid currentColor;box-shadow:none;cursor:pointer">✕</button></div>`).join('');
   $('lateRepeatSet').style.display=isAdmin()?'block':'none';
  }
- setInterval(()=>{try{repLoaded=false;renderRepeatAlert();}catch(_){}},60000);
+ setInterval(()=>{try{if(document.hidden)return;repLoaded=false;renderRepeatAlert();}catch(_){}},300000);
 
  // أزرار المطاعم السريعة
  function syncQuick(){
@@ -11468,7 +11470,7 @@ function subscribeSponsored(){
   });
 }
 // شبكة أمان: لو الاتصال الفوري انقطع بصمت، نحدّث كل 12 ثانية والصفحة ظاهرة، وعند العودة للتبويب أو رجوع الإنترنت
-setInterval(()=>{if(!document.hidden&&currentUser) loadSponsored(true);},12000);
+setInterval(()=>{if(!document.hidden&&currentUser) loadSponsored(true);},180000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentUser){loadSponsored(true);subscribeSponsored();}});
 window.addEventListener('online',()=>{if(currentUser){loadSponsored(true);subscribeSponsored();}});
 window.addEventListener('focus',()=>{if(currentUser) loadSponsored(true);});
@@ -12211,7 +12213,7 @@ function initBroadcast(){
   .subscribe();
  bcFetchSince(12*3600e3);
  bcLoadList();
- setInterval(()=>bcFetchSince(3*60e3),30000);
+ setInterval(()=>{if(!document.hidden)bcFetchSince(3*60e3);},120000);
 }
 </script>
 
@@ -12478,7 +12480,7 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
   }catch(e){}
  }
  byId('tsPulse').addEventListener('click',()=>{if(pulseTarget)activate(pulseTarget);});
- setTimeout(loadAppeals,4000);setInterval(loadAppeals,60000);
+ setTimeout(loadAppeals,4000);setInterval(()=>{if(!document.hidden)loadAppeals();},300000);
  setInterval(()=>tick(false),700);
  tick(true);
 })();
