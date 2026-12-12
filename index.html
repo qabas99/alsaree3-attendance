@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-09.2">
+<meta name="app-build" content="2026-12-10.1">
 <script>
 /* ===== حفظ موثّق بجدول app_settings: يكتب ثم يقرأ السجل ويقارن، فلا يظهر «تم الحفظ» وهو ما انحفظ ===== */
 window.__canon=function(v){
@@ -2263,8 +2263,15 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
       <input id="newLateCancelSubReasonName" maxlength="150" placeholder="مثلاً: الزبون ما يرد">
       <button type="button" class="btn-blue" onclick="addLateCancelSubReason()">إضافة سبب إلغاء</button>
      </div>
-     <div id="lateCancelSubReasonsAdminList" style="margin-top:8px"></div>
-    </div>
+      <div id="lateCancelSubReasonsAdminList" style="margin-top:8px"></div>
+      <hr style="margin:14px 0;border-color:var(--border-color,#ddd)">
+      <h4 style="margin:0 0 8px">أسباب «تم اغلاق مطعم»</h4>
+      <div class="form" style="grid-template-columns:1fr auto">
+       <input id="newLateCloseSubReasonName" maxlength="150" placeholder="مثلاً: انتهى دوام المطعم">
+       <button type="button" class="btn-blue" onclick="addLateCloseSubReason()">إضافة سبب إغلاق</button>
+      </div>
+      <div id="lateCloseSubReasonsAdminList" style="margin-top:8px"></div>
+     </div>
     <div class="late-step"><b>3</b><span>تسجيل الطلب</span></div>
     <div class="actions late-actions" style="justify-content:flex-start;margin-top:10px">
      <button type="submit" class="btn-blue" id="lateOrderSubmitBtn">تسجيل الطلب المتأخر</button>
@@ -9695,26 +9702,36 @@ const LATE_SUB_PREFIX='⟦LATE_ACCEPTED_SUB⟧';
 // ===== إلغاء الطلب مع الأسباب (نفس طريقة «تم قبول الطلب من قبل الأدمن») =====
 const LATE_CANCEL_REASON='تم إلغاء الطلب';
 const LATE_CSUB_PREFIX='⟦LATE_CANCEL_SUB⟧';
+/* ===== إغلاق المطعم مع أسباب (نفس طريقة الإلغاء/القبول) ===== */
+const LATE_RSUB_PREFIX='⟦LATE_CLOSE_SUB⟧';
+function isLateCloseSubReason(r){return String(r||'').startsWith(LATE_RSUB_PREFIX+'|');}
+function encodeLateCloseSubReason(reason){return LATE_RSUB_PREFIX+'|'+String(reason||'').trim();}
+/* السبب الرئيسي «تم اغلاق مطعم» (يقبل إغلاق/اغلاق، والمطعم/مطعم) */
+function isLateCloseReason(v){
+ const n=String(v||'').split(' — ')[0].replace(/[إأآ]/g,'ا').replace(/\s+/g,' ').trim();
+ return !!n&&n!=='__other__'&&!n.startsWith('⟦')&&/اغلاق/.test(n)&&/مطعم/.test(n);
+}
+function lateCloseSubReasons(){return lateOrderReasonsCache.filter(r=>isLateCloseSubReason(r.reason));}
 function isLateCancelSubReason(r){return String(r||'').startsWith(LATE_CSUB_PREFIX+'|');}
 function isLateAcceptedSubReason(r){return String(r||'').startsWith(LATE_SUB_PREFIX+'|');}
-function isLateSubReason(r){return isLateAcceptedSubReason(r)||isLateCancelSubReason(r);}
+function isLateSubReason(r){return isLateAcceptedSubReason(r)||isLateCancelSubReason(r)||isLateCloseSubReason(r);}
 function encodeLateSubReason(reason){return LATE_SUB_PREFIX+'|'+String(reason||'').trim();}
 function encodeLateCancelSubReason(reason){return LATE_CSUB_PREFIX+'|'+String(reason||'').trim();}
-function decodeLateSubReason(reason){const s=String(reason||'');if(s.startsWith(LATE_SUB_PREFIX+'|'))return s.slice((LATE_SUB_PREFIX+'|').length);if(s.startsWith(LATE_CSUB_PREFIX+'|'))return s.slice((LATE_CSUB_PREFIX+'|').length);return s;}
+function decodeLateSubReason(reason){const s=String(reason||'');if(s.startsWith(LATE_RSUB_PREFIX+'|'))return s.slice((LATE_RSUB_PREFIX+'|').length);if(s.startsWith(LATE_SUB_PREFIX+'|'))return s.slice((LATE_SUB_PREFIX+'|').length);if(s.startsWith(LATE_CSUB_PREFIX+'|'))return s.slice((LATE_CSUB_PREFIX+'|').length);return s;}
 function lateMainReasons(){return lateOrderReasonsCache.filter(r=>!isLateSubReason(r.reason));}
 function lateAcceptedSubReasons(){return lateOrderReasonsCache.filter(r=>isLateAcceptedSubReason(r.reason));}
 function lateCancelSubReasons(){return lateOrderReasonsCache.filter(r=>isLateCancelSubReason(r.reason));}
-function lateHasSubReasons(v){return v===LATE_ACCEPTED_REASON||v===LATE_CANCEL_REASON;}
+function lateHasSubReasons(v){return v===LATE_ACCEPTED_REASON||v===LATE_CANCEL_REASON||isLateCloseReason(v);}
 function refreshLateAcceptedSubReasonSelect(){
  const box=document.getElementById('lateAcceptedSubReasonBox'),sel=document.getElementById('lateAcceptedSubReasonSelect');
  if(!box||!sel)return;
  const main=document.getElementById('lateOrderReasonSelect')?.value;
  const isAbir=isDetailRequiredReason(main);
  const show=lateHasSubReasons(main)||isAbir;box.style.display=show?'':'none';
- const isCnl=main===LATE_CANCEL_REASON;
- const kind=isAbir?'b':(isCnl?'c':'a');
- const lb=document.getElementById('lateSubReasonLabel');if(lb)lb.textContent=isAbir?'حدد السبب من القائمة أو اختر «سبب آخر» واكتبه (إجباري)':(isCnl?'حدد سبب إلغاء الطلب':'حدد سبب قبول الطلب من قبل الأدمن');
- const tk=document.getElementById('lateTicketCopy');if(tk)tk.style.display=isAbir?'none':'flex';
+  const isCnl=main===LATE_CANCEL_REASON,isRst=!isAbir&&isLateCloseReason(main);
+  const kind=isAbir?'b':(isCnl?'c':(isRst?'r':'a'));
+  const lb=document.getElementById('lateSubReasonLabel');if(lb)lb.textContent=isAbir?'حدد السبب من القائمة أو اختر «سبب آخر» واكتبه (إجباري)':(isCnl?'حدد سبب إلغاء الطلب':(isRst?'حدد سبب إغلاق المطعم (إجباري) أو اختر «سبب آخر» واكتبه':'حدد سبب قبول الطلب من قبل الأدمن'));
+  const tk=document.getElementById('lateTicketCopy');if(tk)tk.style.display=(isAbir||isRst)?'none':'flex';
  if(sel.dataset.kind!==kind){sel.dataset.kind=kind;sel.value='';}
  const old=sel.value;
  let items;
@@ -9722,7 +9739,7 @@ function refreshLateAcceptedSubReasonSelect(){
   // نفس أسباب التأخير الموجودة بالقائمة (بدون عابر وبدون الحالات الخاصة)
   const mainSel=document.getElementById('lateOrderReasonSelect');
   items=[...mainSel.options].map(o=>o.value).filter(v=>v&&v!=='__other__'&&!isDetailRequiredReason(v)&&v!==LATE_ACCEPTED_REASON&&v!==LATE_CANCEL_REASON&&!isAskPrepReason(v)).map(v=>({reason:v,_plain:true}));
- }else items=isCnl?lateCancelSubReasons():lateAcceptedSubReasons();
+}else items=isCnl?lateCancelSubReasons():(isRst?lateCloseSubReasons():lateAcceptedSubReasons());
  sel.innerHTML='<option value="">اختر السبب</option>'+items.map(r=>{const v=r._plain?r.reason:decodeLateSubReason(r.reason);return `<option value="${esc(v)}">${esc(v)}</option>`}).join('')+'<option value="__other__">سبب آخر — أكتب التفاصيل</option>';
  if([...sel.options].some(o=>o.value===old))sel.value=old;
  handleLateAcceptedSubReasonChange();
@@ -9786,6 +9803,14 @@ async function addLateCancelSubReason(){
  try{const {error}=await supabaseClient.from('late_order_reasons').insert({reason:encodeLateCancelSubReason(reason),created_by:currentUser.id,is_active:true});if(error)throw error;input.value='';await loadLateOrderReasons();}
  catch(e){alert('تعذرت إضافة سبب الإلغاء: '+(e.message||''));}
 }
+async function addLateCloseSubReason(){
+ if(!isAdmin()){alert('إدارة الأسباب للمسؤول فقط.');return;}
+ const input=document.getElementById('newLateCloseSubReasonName'),reason=input.value.trim();
+ if(!reason){alert('اكتب سبب الإغلاق أولاً.');return;}
+ if(lateCloseSubReasons().some(r=>decodeLateSubReason(r.reason).toLowerCase()===reason.toLowerCase())){alert('هذا السبب موجود مسبقاً.');return;}
+ try{const {error}=await supabaseClient.from('late_order_reasons').insert({reason:encodeLateCloseSubReason(reason),created_by:currentUser.id,is_active:true});if(error)throw error;input.value='';await loadLateOrderReasons();}
+ catch(e){alert('تعذرت إضافة سبب الإغلاق: '+(e.message||''));}
+}
 async function loadLateOrderReasons(){
  const select=document.getElementById('lateOrderReasonSelect');if(!select)return;
  try{
@@ -9794,7 +9819,8 @@ async function loadLateOrderReasons(){
   window.lateAllReasonRows=allLateReasonRows;
   if(isAdmin()){
    const defaults=[LATE_ACCEPTED_REASON,encodeLateSubReason('الجهاز عاطل'),encodeLateSubReason('الجهاز طافي شحن'),encodeLateSubReason('الجهاز مسحوب لغرض الصيانة'),
-    LATE_CANCEL_REASON,encodeLateCancelSubReason('الزبون ما يرد'),encodeLateCancelSubReason('الزبون ألغى الطلب'),encodeLateCancelSubReason('المطعم مسكّر'),encodeLateCancelSubReason('المادة غير متوفرة'),encodeLateCancelSubReason('العنوان غلط / بعيد'),encodeLateCancelSubReason('طلب مكرر')];
+    LATE_CANCEL_REASON,encodeLateCancelSubReason('الزبون ما يرد'),encodeLateCancelSubReason('الزبون ألغى الطلب'),encodeLateCancelSubReason('المطعم مسكّر'),encodeLateCancelSubReason('المادة غير متوفرة'),encodeLateCancelSubReason('العنوان غلط / بعيد'),encodeLateCancelSubReason('طلب مكرر'),
+    encodeLateCloseSubReason('انتهى دوام المطعم'),encodeLateCloseSubReason('إغلاق مؤقت'),encodeLateCloseSubReason('المطعم مشغول ولا يستقبل طلبات'),encodeLateCloseSubReason('عطل أو مشكلة داخل المطعم'),encodeLateCloseSubReason('إجازة / عطلة'),encodeLateCloseSubReason('المطعم لا يرد')];
    for(const defaultReason of defaults){
     if(!allLateReasonRows.some(r=>String(r.reason).trim()===defaultReason)){
      const {error:seedError}=await supabaseClient.from('late_order_reasons').insert({reason:defaultReason,created_by:currentUser?.id,is_active:true});
@@ -9832,6 +9858,8 @@ function renderLateOrderReasonAdmin(){
  const subList=document.getElementById('lateAcceptedSubReasonsAdminList');if(subList)subList.innerHTML=subs.length?subs.map(r=>`<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #ddd"><span>${esc(decodeLateSubReason(r.reason))}</span><div style="display:flex;gap:6px"><button type="button" class="btn-dark" onclick="editLateOrderReason(${Number(r.id)})">تعديل</button><button type="button" class="btn-dark" onclick="deactivateLateOrderReason(${Number(r.id)})">حذف</button></div></div>`).join(''):'<p class="muted">لا توجد أسباب فرعية بعد.</p>';
  const cList=document.getElementById('lateCancelSubReasonsAdminList');
  if(cList){const cs=lateCancelSubReasons();cList.innerHTML=cs.length?cs.map(r=>`<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #ddd"><span>${esc(decodeLateSubReason(r.reason))}</span><div style="display:flex;gap:6px"><button type="button" class="btn-dark" onclick="editLateOrderReason(${Number(r.id)})">تعديل</button><button type="button" class="btn-red" onclick="deactivateLateOrderReason(${Number(r.id)})">حذف</button></div></div>`).join(''):'<span class="muted">لا توجد أسباب إلغاء بعد — أضف من فوق.</span>';}
+ {const xList=document.getElementById('lateCloseSubReasonsAdminList');
+  if(xList){const xs=lateCloseSubReasons();xList.innerHTML=xs.length?xs.map(r=>`<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #ddd"><span>${esc(decodeLateSubReason(r.reason))}</span><div style="display:flex;gap:6px"><button type="button" class="btn-dark" onclick="editLateOrderReason(${Number(r.id)})">تعديل</button><button type="button" class="btn-red" onclick="deactivateLateOrderReason(${Number(r.id)})">حذف</button></div></div>`).join(''):'<span class="muted">لا توجد أسباب إغلاق بعد — أضف من فوق.</span>';}}
  refreshLateAcceptedSubReasonSelect();
 }
 
@@ -9855,7 +9883,7 @@ async function editLateOrderReason(id){
  if(reason===null) return;
  if(!reason.trim()){alert('السبب لا يمكن أن يكون فارغاً.');return;}
  try{
-  const {error}=await supabaseClient.from('late_order_reasons').update({reason:isSub?(isLateCancelSubReason(old.reason)?encodeLateCancelSubReason(reason.trim()):encodeLateSubReason(reason.trim())):reason.trim()}).eq('id',id);
+  const {error}=await supabaseClient.from('late_order_reasons').update({reason:isSub?(isLateCancelSubReason(old.reason)?encodeLateCancelSubReason(reason.trim()):(isLateCloseSubReason(old.reason)?encodeLateCloseSubReason(reason.trim()):encodeLateSubReason(reason.trim()))):reason.trim()}).eq('id',id);
   if(error) throw error;
   await loadLateOrderReasons();
  }catch(e){alert('تعذر تعديل السبب: '+(e.message||''));}
@@ -10230,7 +10258,8 @@ function submitLateOrder(event){
  const chosenSub=subValue==='__other__'?subOther:subValue;
  const detailReq=isDetailRequiredReason(selectedReason);
  if(detailReq&&!chosenSub){msg.textContent='سبب «'+selectedReason+'» يتطلب اختيار سبب من القائمة أو «سبب آخر» وكتابته (إجباري).';try{showToast('اختر السبب أو اكتبه أولاً')}catch(_){}try{(subValue==='__other__'?document.getElementById('lateAcceptedOtherReason'):subSelect).focus()}catch(_){}return false;}
- const delayReason=selectedReason==='__other__'?otherReason:((detailReq||lateHasSubReasons(selectedReason))?(chosenSub?selectedReason+' — '+chosenSub:''):selectedReason);
+if(!detailReq&&isLateCloseReason(selectedReason)&&!chosenSub){msg.textContent='حدد سبب إغلاق المطعم (إجباري) أو اختر «سبب آخر» واكتبه.';try{showToast('حدد سبب إغلاق المطعم أولاً')}catch(_){}try{(subValue==='__other__'?document.getElementById('lateAcceptedOtherReason'):subSelect).focus()}catch(_){}return false;}
+  const delayReason=selectedReason==='__other__'?otherReason:((detailReq||lateHasSubReasons(selectedReason))?(chosenSub?selectedReason+' — '+chosenSub:''):selectedReason);
  if(isAskPrepReason(selectedReason)){msg.textContent='هذا السبب للإرسال للكروب فقط ولا يُسجل بالسجل.';return false;}
  if(!orderNumber||!restaurantName||!delayReason){msg.textContent='يرجى إدخال رقم الطلب واسم المطعم واختيار السبب. عند اختيار «تم قبول الطلب من قبل الأدمن» أو «تم إلغاء الطلب» اختر السبب أو اكتب سبباً آخر.';return false;}
  if(!currentUser||!currentProfile){msg.textContent='يجب تسجيل الدخول أولاً.';return false;}
@@ -10357,8 +10386,14 @@ async function submitLateOrderAndWhatsApp(){
   const chosenSub=(subSelect?.value||'')==='__other__'?subOther:(subSelect?.value||'');
   if(!chosenSub){showToast('اختر سبب الإلغاء أو اكتب سبباً آخر');return;}
   text=['اسم المطعم : '+g('lateRestaurantName'),'رقم الطلب : '+num,'سبب التبليغ : تم إلغاء الطلب','سبب الإلغاء : '+chosenSub,'اسم الموظف : '+lateMyName()].join('\n');
- }else if(reason===LATE_ACCEPTED_REASON){
-  const subSelect=document.getElementById('lateAcceptedSubReasonSelect');
+  }else if(isLateCloseReason(reason)){
+   const subSelect=document.getElementById('lateAcceptedSubReasonSelect');
+   const subOther=document.getElementById('lateAcceptedOtherReason')?.value.trim()||'';
+   const chosenSub=(subSelect?.value||'')==='__other__'?subOther:(subSelect?.value||'');
+   if(!chosenSub){showToast('حدد سبب إغلاق المطعم أو اكتب سبباً آخر');return;}
+   text=['اسم المطعم : '+g('lateRestaurantName'),'رقم الطلب : '+num,'سبب التبليغ : '+reason,'سبب الإغلاق : '+chosenSub,'اسم الموظف : '+lateMyName()].join('\n');
+  }else if(reason===LATE_ACCEPTED_REASON){
+   const subSelect=document.getElementById('lateAcceptedSubReasonSelect');
   const subOther=document.getElementById('lateAcceptedOtherReason')?.value.trim()||'';
   const subValue=subSelect?.value||'';
   const chosenSub=subValue==='__other__'?subOther:subValue;
@@ -10534,11 +10569,11 @@ window.addEventListener('load', restoreLateOrdersVisibility);
   sel.style.display='none';sel.required=false;window.syncLateChips();
  };
  window.syncLateChips=function(){const sel=$('lateOrderReasonSelect');document.querySelectorAll('#lateReasonChips .lo-chip').forEach(c=>c.classList.toggle('on',!!sel&&c.dataset.v===sel.value));try{paintLateReasonChips();}catch(_){}
-  const pk=$('lateReasonPicked'),v=sel&&sel.value;if(pk){if(v){pk.style.display='block';pk.textContent='✓ السبب المختار: '+(v==='__other__'?'سبب آخر (اكتب التفاصيل)':(isDetailRequiredReason(v)?v+' (اختر السبب أو اكتبه — إجباري)':v));}else pk.style.display='none';}};
+  const pk=$('lateReasonPicked'),v=sel&&sel.value;if(pk){if(v){pk.style.display='block';pk.textContent='✓ السبب المختار: '+(v==='__other__'?'سبب آخر (اكتب التفاصيل)':(isDetailRequiredReason(v)?v+' (اختر السبب أو اكتبه — إجباري)':(isLateCloseReason(v)?v+' (حدد سبب الإغلاق — إجباري)':v)));}else pk.style.display='none';}};
  $('lateReasonChips')?.addEventListener('click',e=>{
   const c=e.target.closest('.lo-chip');if(!c)return;
   const sel=$('lateOrderReasonSelect');sel.value=c.dataset.v;sel.dispatchEvent(new Event('change'));
-  if(c.dataset.v==='__other__')$('lateOrderReason').focus();else if(isDetailRequiredReason(c.dataset.v))$('lateAcceptedSubReasonSelect').focus();else $('lateOrderSubmitBtn').focus();
+if(c.dataset.v==='__other__')$('lateOrderReason').focus();else if(isDetailRequiredReason(c.dataset.v)||isLateCloseReason(c.dataset.v))$('lateAcceptedSubReasonSelect').focus();else $('lateOrderSubmitBtn').focus();
  });
 
  // ===== التحقق من خانتي رقم الطلب واسم المطعم =====
@@ -10652,7 +10687,7 @@ window.addEventListener('load', restoreLateOrdersVisibility);
  $('lateOrderNumber')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('lateRestaurantName').focus();}});
  $('lateRestaurantName')?.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();
   const v=$('lateOrderReasonSelect').value;
-  if(v&&v!=='__other__'&&!isDetailRequiredReason(v))$('lateOrderForm').requestSubmit();else if(isDetailRequiredReason(v)){$('lateAcceptedSubReasonSelect').focus();}else{const c=document.querySelector('#lateReasonChips .lo-chip');(c||$('lateOrderReasonSelect')).focus();}});
+if(v&&v!=='__other__'&&!isDetailRequiredReason(v)&&!isLateCloseReason(v))$('lateOrderForm').requestSubmit();else if(isDetailRequiredReason(v)||isLateCloseReason(v)){$('lateAcceptedSubReasonSelect').focus();}else{const c=document.querySelector('#lateReasonChips .lo-chip');(c||$('lateOrderReasonSelect')).focus();}});
  $('lateOrderReason')?.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('lateOrderForm').requestSubmit();}});
 
  // 1) اقتراح أسماء المطاعم  + 8) فلاتر + 7) إحصائيات
@@ -11017,7 +11052,7 @@ box.innerHTML=list.length?`<div style="display:flex;align-items:center;gap:8px;m
   const r=lateOrdersCache.find(x=>String(x._k)===b.dataset.k);if(!r)return;
   if(b.dataset.act==='del'){if(await uiConfirm('حذف الطلب رقم '+r.order_number+'؟'))lateDeleteOrder(r);return;}
   cur=r;$('loeNum').value=r.order_number;$('loeRest').value=r.restaurant_name;
-  const reasons=lateMainReasons().map(x=>x.reason),inList=reasons.includes(r.delay_reason)||String(r.delay_reason||'').startsWith(LATE_ACCEPTED_REASON+' — ')||String(r.delay_reason||'').startsWith(LATE_CANCEL_REASON+' — ');
+  const reasons=lateMainReasons().map(x=>x.reason),inList=reasons.includes(r.delay_reason)||String(r.delay_reason||'').startsWith(LATE_ACCEPTED_REASON+' — ')||String(r.delay_reason||'').startsWith(LATE_CANCEL_REASON+' — ')||(String(r.delay_reason||'').includes(' — ')&&isLateCloseReason(r.delay_reason));
   $('loeReason').innerHTML=reasons.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')+'<option value="__other__">سبب آخر</option>';
   $('loeReason').value=inList?r.delay_reason:'__other__';$('loeOther').value=inList?'':r.delay_reason;$('loeOther').style.display=inList?'none':'block';
   $('loeErr').style.display='none';ov.classList.add('on');$('loeNum').focus();
