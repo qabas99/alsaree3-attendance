@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-12.1">
+<meta name="app-build" content="2026-12-14.3">
 <script>
 /* ===== حفظ موثّق بجدول app_settings: يكتب ثم يقرأ السجل ويقارن، فلا يظهر «تم الحفظ» وهو ما انحفظ ===== */
 window.__canon=function(v){
@@ -2963,6 +2963,22 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
  <section class="card management-section employee-hidden" id="settingsCard">
   <h2>⚙️ الإعدادات</h2>
   <p class="muted">كل إعدادات النظام بمكان واحد. التغييرات تنحفظ بقاعدة البيانات وتنطبق على كل الأجهزة.</p>
+
+  <details class="set-sec" open>
+   <summary>🔋 وضع التوفير (تقليل استهلاك قاعدة البيانات)</summary>
+   <div class="set-body">
+    <label>درجة التوفير (تنطبق على كل الأجهزة، والتغيير للإدارة فقط)
+     <select id="ecoLevelSel" onchange="ecoSet(this.value)">
+      <option value="fast">سريع — تحديث كل ~2 دقيقة (أعلى استهلاك)</option>
+      <option value="balanced">متوازن — كل ~5 دقايق (الموصى به)</option>
+      <option value="saver">توفير — كل ~12 دقيقة</option>
+      <option value="max">توفير أقصى — كل ~30 دقيقة</option>
+     </select>
+    </label>
+    <small class="muted" id="ecoHint"></small>
+    <small class="muted">يؤثر على التحديث الدوري فقط (الإحصائيات، الأخبار، الطلبات المكفولة، الاعتراضات). الحضور والاستراحات والتنبيهات تبقى لحظية. شاشة العرض ما تنبطّأ أكثر من «متوازن». الأجهزة تلتقط التغيير خلال ~10 دقايق أو عند فتح الصفحة من جديد.</small>
+   </div>
+  </details>
 
   <details class="set-sec" open>
    <summary>⏱️ الاستراحات والتدخين</summary>
@@ -7846,6 +7862,7 @@ function fillSystemSettings(){
  }catch(_){}
 }
 async function loadSystemSettings(force){
+ try{ecoLoadGlobal();}catch(_){}
  if(!force&&Date.now()-__sysAt<60000) return;
  __sysAt=Date.now();
  try{
@@ -9543,7 +9560,51 @@ supabaseClient.auth
    AUTO REFRESH
 ========================================================= */
 
-setInterval(
+/* ===== وضع التوفير: يضرب كل فواصل التحديث الدورية بمعامل حسب درجة التوفير ===== */
+const ECO_LEVELS={fast:{m:0.4,t:'سريع'},balanced:{m:1,t:'متوازن'},saver:{m:2.5,t:'توفير'},max:{m:6,t:'توفير أقصى'}};
+function ecoLevel(){let v=window.__ecoGlobal;if(!v){try{v=localStorage.getItem('ecoCache');}catch(_){}}return ECO_LEVELS[v]?v:'balanced';}
+/* الدرجة موحّدة لكل الأجهزة: تنحفظ بجدول app_settings (مفتاح eco_level) وتغييرها للإدارة فقط */
+let __ecoAt=0;
+async function ecoLoadGlobal(force){
+ if(!force&&Date.now()-__ecoAt<600000) return;
+ __ecoAt=Date.now();
+ try{
+  const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key','eco_level').maybeSingle();
+  if(error) throw error;
+  const v=data&&data.value&&data.value.level;
+  if(ECO_LEVELS[v]){window.__ecoGlobal=v;try{localStorage.setItem('ecoCache',v);}catch(_){}}
+ }catch(e){console.warn('eco level',e);}
+ ecoShow();
+}
+function ecoMul(){
+ let m=ECO_LEVELS[ecoLevel()].m;
+ // شاشة العرض لازم تبقى حيّة: ما نبطّئها أكثر من الوضع المتوازن
+ try{if(typeof currentProfile!=='undefined'&&currentProfile&&currentProfile.role==='screen') m=Math.min(m,1);}catch(_){}
+ return m;
+}
+function ecoEvery(fn,baseMs){
+ (function loop(){
+  setTimeout(async()=>{try{await fn();}catch(e){console.warn('ecoEvery',e);}loop();},Math.max(5000,Math.round(baseMs*ecoMul())));
+ })();
+}
+async function ecoSet(v){
+ if(!ECO_LEVELS[v]) return;
+ try{if(!isManagement()){showToast('تغيير وضع التوفير للإدارة فقط');ecoShow();return;}}catch(_){}
+ const vr=await verifiedUpsert('eco_level',{level:v});
+ if(!vr.ok){try{showToast('لم يُحفظ وضع التوفير: '+vr.error);}catch(_){}ecoShow();return;}
+ window.__ecoGlobal=v;try{localStorage.setItem('ecoCache',v);}catch(_){}
+ ecoShow();
+ try{showToast('تم تفعيل وضع: '+ECO_LEVELS[v].t+' لكل الأجهزة ✅');}catch(_){}
+}
+function ecoShow(){
+ const sel=document.getElementById('ecoLevelSel'),h=document.getElementById('ecoHint');
+ const v=ecoLevel();
+ if(sel){sel.value=v;sel.disabled=!(typeof isManagement==='function'&&isManagement());}
+ if(h){const mins=Math.round(300000*ECO_LEVELS[v].m/60000*10)/10;h.textContent='التحديث الشامل للبيانات كل ~'+mins+' دقيقة. الحضور والاستراحات تبقى لحظية بكل الدرجات.';}
+}
+setTimeout(()=>ecoLoadGlobal(true),2000);
+
+ecoEvery(
  async ()=>{
 
   if(!currentUser)
@@ -9554,7 +9615,7 @@ setInterval(
   await loadAllData();
 
  },
- 180000
+ 300000
 );
 
 
@@ -10773,7 +10834,7 @@ if(v&&v!=='__other__'&&!isDetailRequiredReason(v)&&!isLateCloseReason(v))$('late
   window.__statsSyncing=false;renderStats();
   setTimeout(()=>{window.__statsFullBusy=false;},window.lateOrdersSource==='sheet'?60000:20000);
  };
- setInterval(()=>{try{const d=document.getElementById('lateStats');if(d&&d.open&&!document.hidden&&!window.__statsSyncing&&canStats()){loadLateOrders(true,true);}}catch(e){}},180000);
+ ecoEvery(()=>{try{const d=document.getElementById('lateStats');if(d&&d.open&&!document.hidden&&!window.__statsSyncing&&canStats()){loadLateOrders(true,true);}}catch(e){}},180000);
  function ensureStats(){
   let d=$('lateStats');if(d)return d;
   const wrap=document.getElementById('lateOrdersTableWrap');if(!wrap)return null;
@@ -10985,7 +11046,7 @@ if(v&&v!=='__other__'&&!isDetailRequiredReason(v)&&!isLateCloseReason(v))$('late
   $('lateRepeatList').innerHTML=hot.map(x=>`<div class="lo-rep">⚠️ مطعم «${esc(x.label)}» متأخر ${x.n} مرات خلال ساعتين <button type="button" class="lo-rep-x" data-k="${esc(x.label)}" data-n="${x.n}" aria-label="إغلاق التنبيه" style="margin-inline-start:8px;padding:0 8px;border-radius:6px;background:transparent;color:inherit;border:1px solid currentColor;box-shadow:none;cursor:pointer">✕</button></div>`).join('');
   $('lateRepeatSet').style.display=isAdmin()?'block':'none';
  }
- setInterval(()=>{try{if(document.hidden)return;repLoaded=false;renderRepeatAlert();}catch(_){}},300000);
+ ecoEvery(()=>{try{if(document.hidden)return;repLoaded=false;renderRepeatAlert();}catch(_){}},300000);
 
  // أزرار المطاعم السريعة
  function syncQuick(){
@@ -11346,7 +11407,7 @@ let spLoading=false,spReload=false;
 async function loadSponsored(silent){
  if(typeof supabaseClient==='undefined'||!supabaseClient||!currentUser){spTableMsg('تعذر تحميل السجل: الاتصال بقاعدة البيانات غير جاهز بعد.');return;}
  if(spLoading){spReload=true;return;}   // كان يتجاهل التحديث إذا في تحميل جارٍ؛ هسه يعيد التحميل بعده
- spLoading=true;
+ spLoading=true;window.__spLastLoad=Date.now();
  try{
   const q=supabaseClient.from('sponsored_orders').select('*').order('created_at',{ascending:false}).limit(1500);
   const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('انتهت مهلة الاتصال بقاعدة البيانات')),20000));
@@ -11461,19 +11522,20 @@ function subscribeSponsored(){
  if(spChannel){try{supabaseClient.removeChannel(spChannel);}catch(_){}}
  let t=null;
  spChannel=supabaseClient.channel('sponsored-live-'+(currentUser?.id||'u')+'-'+Date.now())
-  .on('postgres_changes',{event:'*',schema:'public',table:'sponsored_orders'},()=>{clearTimeout(t);t=setTimeout(()=>loadSponsored(true),300);})
+  .on('postgres_changes',{event:'*',schema:'public',table:'sponsored_orders'},()=>{clearTimeout(t);t=setTimeout(()=>loadSponsored(true),2000);})
   .subscribe(st=>{
-   if(st==='SUBSCRIBED'){loadSponsored(true);}   // نحدّث فور الاتصال حتى ما يفوتنا شي
+   if(st==='SUBSCRIBED'){spSoft();}   // نحدّث فور الاتصال حتى ما يفوتنا شي
    else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'||st==='CLOSED'){
     clearTimeout(spRetry);spRetry=setTimeout(subscribeSponsored,4000);   // إعادة اشتراك تلقائية
    }
   });
 }
 // شبكة أمان: لو الاتصال الفوري انقطع بصمت، نحدّث كل 12 ثانية والصفحة ظاهرة، وعند العودة للتبويب أو رجوع الإنترنت
-setInterval(()=>{if(!document.hidden&&currentUser) loadSponsored(true);},180000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentUser){loadSponsored(true);subscribeSponsored();}});
-window.addEventListener('online',()=>{if(currentUser){loadSponsored(true);subscribeSponsored();}});
-window.addEventListener('focus',()=>{if(currentUser) loadSponsored(true);});
+ecoEvery(()=>{if(!document.hidden&&currentUser) loadSponsored(true);},180000);
+function spSoft(){if(Date.now()-(window.__spLastLoad||0)>60000) loadSponsored(true);}   // لا نعيد التحميل إذا تحمّل قبل أقل من دقيقة
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentUser){spSoft();if(!spChannel)subscribeSponsored();}});
+window.addEventListener('online',()=>{if(currentUser){spSoft();subscribeSponsored();}});
+window.addEventListener('focus',()=>{if(currentUser) spSoft();});
 document.addEventListener('click',e=>{
  const b=e.target.closest&&e.target.closest('#spBody [data-sp]');if(!b) return;
  ({pay:spPay,edit:spEdit,del:spDel})[b.dataset.sp](b.dataset.id);
@@ -11946,7 +12008,7 @@ setInterval(()=>{
  nwWasVisible=v;
 },1500);
 setInterval(()=>{if(nwReady&&nwVisible())nwRender();},60000);     // تحديث «قبل X د»
-setInterval(()=>{if(nwReady&&nwVisible())loadNews();},120000);    // شبكة أمان لو انقطع الـ Realtime
+ecoEvery(()=>{if(nwReady&&nwVisible())loadNews();},120000);    // شبكة أمان لو انقطع الـ Realtime
 </script>
 
 <!-- ===== تنبيه للكل: التنسيق ===== -->
@@ -12213,7 +12275,7 @@ function initBroadcast(){
   .subscribe();
  bcFetchSince(12*3600e3);
  bcLoadList();
- setInterval(()=>{if(!document.hidden)bcFetchSince(3*60e3);},120000);
+ ecoEvery(()=>{if(!document.hidden)bcFetchSince(3*60e3);},120000);
 }
 </script>
 
@@ -12480,7 +12542,7 @@ body.ts-on #tsBurger[data-n]:not([data-n="0"])::after{content:attr(data-n);posit
   }catch(e){}
  }
  byId('tsPulse').addEventListener('click',()=>{if(pulseTarget)activate(pulseTarget);});
- setTimeout(loadAppeals,4000);setInterval(()=>{if(!document.hidden)loadAppeals();},300000);
+ setTimeout(loadAppeals,4000);ecoEvery(()=>{if(!document.hidden)loadAppeals();},300000);
  setInterval(()=>tick(false),700);
  tick(true);
 })();
