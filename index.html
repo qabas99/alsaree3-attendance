@@ -3908,8 +3908,8 @@ async function initializeApplication(){
 
   applyPermissions();
 
-  // سجل الطلبات المكفولة: يبدأ فوراً وبشكل مستقل (لا ينتظر Google Sheets ولا باقي التحميلات)
-  try{ if(typeof loadSponsored==='function'){loadSponsored();subscribeSponsored();} }catch(e){console.error('sponsored init',e);}
+  // تحديث سجل المكفولات حسب وقت الشفت فقط؛ التسجيل والإرسال للشيت مستقلان.
+  try{spAutoRefresh();}catch(e){console.error('sponsored init',e);}
   try{ if(typeof initNews==='function') initNews(); }catch(e){console.error('news init',e);}
   try{ if(typeof initBroadcast==='function') initBroadcast(); }catch(e){console.error('broadcast init',e);}
   try{ if(typeof initOverageWatch==='function') initOverageWatch(); }catch(e){console.error('overage watch init',e);}
@@ -11364,7 +11364,7 @@ async function spSyncAll(){
  for(let i=0;i<all.length;i+=150){spSheet('bulk',all.slice(i,i+150));await new Promise(r=>setTimeout(r,1500));}
  spMsg('✓ تم إرسال '+all.length+' طلب للشيت.');
 }
-let spRows=[], spChannel=null, spShown=150;
+let spRows=[], spShown=150;
 function spApplyHidden(h){
  document.querySelectorAll('#sponsoredCard .toolbar,#sponsoredCard .table-wrap,#spSheetRes').forEach(el=>{el.style.display=h?'none':'';});
  const b=document.getElementById('spToggleBtn');if(b)b.innerHTML=eyeIcon(!h)+(h?'إظهار القائمة':'إخفاء القائمة');
@@ -11407,7 +11407,7 @@ let spLoading=false,spReload=false;
 async function loadSponsored(silent){
  if(typeof supabaseClient==='undefined'||!supabaseClient||!currentUser){spTableMsg('تعذر تحميل السجل: الاتصال بقاعدة البيانات غير جاهز بعد.');return;}
  if(spLoading){spReload=true;return;}   // كان يتجاهل التحديث إذا في تحميل جارٍ؛ هسه يعيد التحميل بعده
- spLoading=true;window.__spLastLoad=Date.now();
+ spLoading=true;
  try{
   const q=supabaseClient.from('sponsored_orders').select('*').order('created_at',{ascending:false}).limit(1500);
   const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('انتهت مهلة الاتصال بقاعدة البيانات')),20000));
@@ -11516,26 +11516,31 @@ function spCsv(){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'}));
  a.download='سجل_الطلبات_المكفولة_'+baghdadDateOnly()+'.csv';document.body.appendChild(a);a.click();a.remove();
 }
-let spRetry=null,spLastSync=Date.now();
-function subscribeSponsored(){
- if(typeof supabaseClient==='undefined'||!supabaseClient) return;
- if(spChannel){try{supabaseClient.removeChannel(spChannel);}catch(_){}}
- let t=null;
- spChannel=supabaseClient.channel('sponsored-live-'+(currentUser?.id||'u')+'-'+Date.now())
-  .on('postgres_changes',{event:'*',schema:'public',table:'sponsored_orders'},()=>{clearTimeout(t);t=setTimeout(()=>loadSponsored(true),2000);})
-  .subscribe(st=>{
-   if(st==='SUBSCRIBED'){spSoft();}   // نحدّث فور الاتصال حتى ما يفوتنا شي
-   else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'||st==='CLOSED'){
-    clearTimeout(spRetry);spRetry=setTimeout(subscribeSponsored,4000);   // إعادة اشتراك تلقائية
-   }
-  });
+// بغداد: 19:00، 22:00، 01:00. إذا رجع التبويب بعد موعد، يجلب أحدث دورة مرة واحدة فقط.
+const spShiftClock=new Intl.DateTimeFormat('en-GB',{
+ timeZone:'Asia/Baghdad',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'
+});
+let spAutoSlotSeen=null;
+function spShiftSlot(now){
+ const parts=Object.fromEntries(spShiftClock.formatToParts(now).map(p=>[p.type,p.value]));
+ const hour=Number(parts.hour);
+ const slot=hour>=22?22:hour>=19?19:hour===1?1:hour===0?22:null;
+ if(slot===null) return null;
+ // منتصف الليل تابع لتحديث 22:00 من اليوم السابق.
+ const day=new Date(Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day)-(hour===0?1:0)));
+ return day.toISOString().slice(0,10)+'/'+slot;
 }
-// شبكة أمان: لو الاتصال الفوري انقطع بصمت، نحدّث كل 12 ثانية والصفحة ظاهرة، وعند العودة للتبويب أو رجوع الإنترنت
-ecoEvery(()=>{if(!document.hidden&&currentUser) loadSponsored(true);},180000);
-function spSoft(){if(Date.now()-(window.__spLastLoad||0)>60000) loadSponsored(true);}   // لا نعيد التحميل إذا تحمّل قبل أقل من دقيقة
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentUser){spSoft();if(!spChannel)subscribeSponsored();}});
-window.addEventListener('online',()=>{if(currentUser){spSoft();subscribeSponsored();}});
-window.addEventListener('focus',()=>{if(currentUser) spSoft();});
+function spAutoRefresh(now=new Date()){
+ if(!currentUser||document.hidden||navigator.onLine===false||spLoading) return;
+ const slot=spShiftSlot(now);
+ if(slot===null||spAutoSlotSeen===slot) return;
+ spAutoSlotSeen=slot;
+ void loadSponsored(true);
+}
+setInterval(spAutoRefresh,60000);
+document.addEventListener('visibilitychange',()=>spAutoRefresh());
+window.addEventListener('online',()=>spAutoRefresh());
+window.addEventListener('focus',()=>spAutoRefresh());
 document.addEventListener('click',e=>{
  const b=e.target.closest&&e.target.closest('#spBody [data-sp]');if(!b) return;
  ({pay:spPay,edit:spEdit,del:spDel})[b.dataset.sp](b.dataset.id);
