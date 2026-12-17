@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="2026-12-15.1">
+<meta name="app-build" content="2026-12-17.2">
 <script>
 /* ===== حفظ موثّق بجدول app_settings: يكتب ثم يقرأ السجل ويقارن، فلا يظهر «تم الحفظ» وهو ما انحفظ ===== */
 window.__canon=function(v){
@@ -2976,6 +2976,15 @@ html[data-theme] #uNav button{display:flex;align-items:center;gap:8px;padding:6p
      </select>
     </label>
     <small class="muted" id="ecoHint"></small>
+    <div style="margin-top:10px"><b>خيارات تقليل الاستهلاك</b> <small class="muted">(تنطبق على كل الأجهزة، والتغيير للإدارة فقط)</small></div>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_weekly" onchange="ecoOptSet('weekly',this.checked)"> <span>التقرير الأسبوعي: لا يتحدث مع كل حدث، فقط إذا قسم التقارير مفتوح وبحد أقصى كل دقيقتين (أكبر توفير)</span></label>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_burst" onchange="ecoOptSet('burst',this.checked)"> <span>تجميع الأحداث المتتالية: ينتظر ~2 ثانية قبل إعادة جلب البيانات بدل جلب لكل حدث (تأخير بسيط جداً)</span></label>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_cache" onchange="ecoOptSet('cache',this.checked)"> <span>عدم تكرار جلب نفس التقرير خلال 20 ثانية</span></label>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_sp" onchange="ecoOptSet('sp',this.checked)"> <span>الطلبات المكفولة: تحميل آخر 500 طلب فقط بدل 1500</span></label>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_news" onchange="ecoOptSet('news',this.checked)"> <span>الأخبار: تحميل آخر 50 منشور و500 تعليق بدل 200 و3000</span></label>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_purge" onchange="ecoOptSet('purge',this.checked)"> <span>حذف السجلات القديمة (سجل النشاط والإجازات القديمة): مرة وحدة باليوم بدل كل تحديث</span></label>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_hidden" onchange="ecoOptSet('hidden',this.checked)"> <span>الأجهزة المخفية: تأجيل تحديث البيانات اللحظي لحد ما يرجع التبويب ظاهر (شاشة العرض مستثناة)</span></label>
+    <label class="rw-switch"><input type="checkbox" id="ecoOpt_cfg" onchange="ecoOptSet('cfg',this.checked)"> <span>الإعدادات العامة (المكافآت والنظام): تحديثها كل 10 دقايق بدل كل دقيقة</span></label>
     <small class="muted">يؤثر على التحديث الدوري فقط (الإحصائيات، الأخبار، الطلبات المكفولة، الاعتراضات). الحضور والاستراحات والتنبيهات تبقى لحظية. شاشة العرض ما تنبطّأ أكثر من «متوازن». الأجهزة تلتقط التغيير خلال ~10 دقايق أو عند فتح الصفحة من جديد.</small>
    </div>
   </details>
@@ -6572,6 +6581,7 @@ function restoreActivityLogVisibility(){
 async function cleanupOldActivityLogs(){
 
  if(!isManagement()) return true;
+ if(ecoOpt('purge')&&!ecoDaily('actlog')) return true;
 
  try{
 
@@ -7173,6 +7183,7 @@ function leaveStats(empId){
 /* حذف تلقائي لبيانات السنوات السابقة (طلبات + أرصدة) عند أول فتح من الإدارة في السنة الجديدة */
 async function purgeOldLeaveData(){
  if(!currentUser||!isManagement()) return;
+ if(ecoOpt('purge')&&!ecoDaily('leave')) return;
  const jan1=leaveYear()+'-01-01';
  const r1=await supabaseClient.from('leave_requests').delete().lt('start_date',jan1).select('id');
  if(r1.error){ console.error('purge leave_requests',r1.error); return; }
@@ -7494,6 +7505,7 @@ let realtimeChannel = null;
 const realtimeRefreshTimers = new Map();
 
 function scheduleRealtimeRefresh(task,delay=15){
+ try{window.__rdCache=null; if(ecoOpt('burst')) delay=Math.max(delay,2000);}catch(_){}
  // مؤقت مستقل لكل مهمة: سابقاً كان مؤقت واحد مشترك، فأي حدث جديد (مثلاً work_sessions)
  // يلغي تحديث الاستراحات/الحضور المعلّق ويبقي الأرقام قديمة.
  const key=String(task);
@@ -7501,6 +7513,10 @@ function scheduleRealtimeRefresh(task,delay=15){
  realtimeRefreshTimers.set(key,setTimeout(async()=>{
   realtimeRefreshTimers.delete(key);
   try{
+   if(document.hidden&&ecoOpt('hidden')&&!(typeof currentProfile!=='undefined'&&currentProfile&&currentProfile.role==='screen')){
+    (window.__rtPending=window.__rtPending||new Map()).set(key,task);   // نؤجل التحديث لحد ما يرجع التبويب ظاهر
+    return;
+   }
    await task();
   }catch(e){
    console.error('Realtime refresh error',e);
@@ -7560,7 +7576,7 @@ function subscribeRealtime(){
        updateStats();
 
        if(isManagement()){
-        generateWeeklyReport().catch(()=>{});
+        ecoWeekly();
        }
       });
      }
@@ -7584,7 +7600,7 @@ function subscribeRealtime(){
        updateStats();
 
        if(isManagement()){
-        generateWeeklyReport().catch(()=>{});
+        ecoWeekly();
        }
       },250);
      }
@@ -7602,7 +7618,7 @@ function subscribeRealtime(){
        await loadTodayWorkSessions();
        renderTable();
        updateStats();
-       if(isManagement()) generateWeeklyReport().catch(()=>{});
+       if(isManagement()) ecoWeekly();
       });
      }
     )
@@ -7626,7 +7642,7 @@ function subscribeRealtime(){
        }
 
        if(isManagement()){
-        generateWeeklyReport().catch(()=>{});
+        ecoWeekly();
        }
       });
      }
@@ -7863,7 +7879,7 @@ function fillSystemSettings(){
 }
 async function loadSystemSettings(force){
  try{ecoLoadGlobal();}catch(_){}
- if(!force&&Date.now()-__sysAt<60000) return;
+ if(!force&&Date.now()-__sysAt<(ecoOpt('cfg')?600000:60000)) return;
  __sysAt=Date.now();
  try{
   const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key','system_settings').maybeSingle();
@@ -7938,7 +7954,7 @@ function applyRewardCfg(v){
  REWARD_CFG.cap=n(v.cap,1,200,100);
 }
 async function loadRewardCfg(force){
- if(!force&&Date.now()-__rewardCfgAt<60000) return REWARD_CFG;
+ if(!force&&Date.now()-__rewardCfgAt<(ecoOpt('cfg')?600000:60000)) return REWARD_CFG;
  __rewardCfgAt=Date.now();
  try{
   const {data,error}=await supabaseClient.from('app_settings').select('value').eq('key','auto_rewards').maybeSingle();
@@ -8184,6 +8200,16 @@ function reportPeriodDays(from,to){
 }
 
 async function loadReportData(from,to){
+ if(ecoOpt('cache')){
+  const k=from+'|'+to,c=window.__rdCache;
+  if(c&&c.k===k&&Date.now()-c.t<20000) return c.v;
+  const v=await loadReportDataRaw(from,to);
+  window.__rdCache={k:k,t:Date.now(),v:v};
+  return v;
+ }
+ return loadReportDataRaw(from,to);
+}
+async function loadReportDataRaw(from,to){
  const {start:startISO,end:endISO}=baghdadRangeUtc(from,to);
  const [{data:attendance,error:attendanceError},{data:breaks,error:breakError},{data:work_sessions,error:workError}]=await Promise.all([
   supabaseClient.from('attendance').select('*').gte('attendance_date',from).lte('attendance_date',to),
@@ -9562,6 +9588,38 @@ supabaseClient.auth
 
 /* ===== وضع التوفير: يضرب كل فواصل التحديث الدورية بمعامل حسب درجة التوفير ===== */
 const ECO_LEVELS={fast:{m:0.4,t:'سريع'},balanced:{m:1,t:'متوازن'},saver:{m:2.5,t:'توفير'},max:{m:6,t:'توفير أقصى'}};
+const ECO_OPT_DEFAULTS={weekly:true,burst:true,cache:true,sp:true,news:true,purge:true,hidden:true,cfg:true};
+/* ينفّذ مهمة مرة كل 24 ساعة لكل جهاز (يرجع true إذا حان وقتها) */
+function ecoDaily(k){try{const key='ecoDaily_'+k,t=Number(localStorage.getItem(key)||0);if(Date.now()-t<86400000)return false;localStorage.setItem(key,String(Date.now()));return true;}catch(_){return true;}}
+function ecoOpt(k){
+ let o=window.__ecoOpts;
+ if(!o){try{o=JSON.parse(localStorage.getItem('ecoOptsCache')||'null');}catch(_){}}
+ if(o&&typeof o[k]==='boolean') return o[k];
+ return ECO_OPT_DEFAULTS[k]!==false;
+}
+/* التقرير الأسبوعي: بدل ما يتولد مع كل حدث، يتولد فقط إذا قسم التقارير ظاهر وبحد أقصى كل دقيقتين */
+function ecoWeekly(){
+ try{
+  if(!isManagement()) return;
+  if(ecoOpt('weekly')){
+   const area=document.getElementById('reportArea');
+   const visible=area&&area.offsetParent!==null&&!document.hidden;
+   if(!visible||Date.now()-(window.__weeklyAt||0)<120000) return;
+  }
+  window.__weeklyAt=Date.now();
+  generateWeeklyReport().catch(()=>{});
+ }catch(_){}
+}
+async function ecoOptSet(k,v){
+ try{if(!isManagement()){showToast('تغيير الخيارات للإدارة فقط');ecoShow();return;}}catch(_){}
+ const opts=Object.assign({},ECO_OPT_DEFAULTS,window.__ecoOpts||{});
+ opts[k]=!!v;
+ const vr=await verifiedUpsert('eco_level',{level:ecoLevel(),opts:opts});
+ if(!vr.ok){try{showToast('لم يُحفظ الخيار: '+vr.error);}catch(_){}ecoShow();return;}
+ window.__ecoOpts=opts;try{localStorage.setItem('ecoOptsCache',JSON.stringify(opts));}catch(_){}
+ ecoShow();
+ try{showToast('تم حفظ الخيار لكل الأجهزة ✅');}catch(_){}
+}
 function ecoLevel(){let v=window.__ecoGlobal;if(!v){try{v=localStorage.getItem('ecoCache');}catch(_){}}return ECO_LEVELS[v]?v:'balanced';}
 /* الدرجة موحّدة لكل الأجهزة: تنحفظ بجدول app_settings (مفتاح eco_level) وتغييرها للإدارة فقط */
 let __ecoAt=0;
@@ -9573,6 +9631,8 @@ async function ecoLoadGlobal(force){
   if(error) throw error;
   const v=data&&data.value&&data.value.level;
   if(ECO_LEVELS[v]){window.__ecoGlobal=v;try{localStorage.setItem('ecoCache',v);}catch(_){}}
+  const o=data&&data.value&&data.value.opts;
+  if(o&&typeof o==='object'){window.__ecoOpts=o;try{localStorage.setItem('ecoOptsCache',JSON.stringify(o));}catch(_){}}
  }catch(e){console.warn('eco level',e);}
  ecoShow();
 }
@@ -9590,7 +9650,7 @@ function ecoEvery(fn,baseMs){
 async function ecoSet(v){
  if(!ECO_LEVELS[v]) return;
  try{if(!isManagement()){showToast('تغيير وضع التوفير للإدارة فقط');ecoShow();return;}}catch(_){}
- const vr=await verifiedUpsert('eco_level',{level:v});
+ const vr=await verifiedUpsert('eco_level',{level:v,opts:Object.assign({},ECO_OPT_DEFAULTS,window.__ecoOpts||{})});
  if(!vr.ok){try{showToast('لم يُحفظ وضع التوفير: '+vr.error);}catch(_){}ecoShow();return;}
  window.__ecoGlobal=v;try{localStorage.setItem('ecoCache',v);}catch(_){}
  ecoShow();
@@ -9599,10 +9659,18 @@ async function ecoSet(v){
 function ecoShow(){
  const sel=document.getElementById('ecoLevelSel'),h=document.getElementById('ecoHint');
  const v=ecoLevel();
- if(sel){sel.value=v;sel.disabled=!(typeof isManagement==='function'&&isManagement());}
+ const mg=(typeof isManagement==='function'&&isManagement());
+ if(sel){sel.value=v;sel.disabled=!mg;}
+ ['weekly','burst','cache','sp','news','purge','hidden','cfg'].forEach(k=>{const c=document.getElementById('ecoOpt_'+k);if(c){c.checked=ecoOpt(k);c.disabled=!mg;}});
  if(h){const mins=Math.round(300000*ECO_LEVELS[v].m/60000*10)/10;h.textContent='التحديث الشامل للبيانات كل ~'+mins+' دقيقة. الحضور والاستراحات تبقى لحظية بكل الدرجات.';}
 }
 setTimeout(()=>ecoLoadGlobal(true),2000);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden||!window.__rtPending||!window.__rtPending.size) return;
+ const tasks=[...window.__rtPending.values()];window.__rtPending.clear();
+ window.__rdCache=null;
+ tasks.forEach(t=>{try{Promise.resolve(t()).catch(e=>console.warn('deferred refresh',e));}catch(e){console.warn(e);}});
+});
 
 ecoEvery(
  async ()=>{
@@ -11409,7 +11477,7 @@ async function loadSponsored(silent){
  if(spLoading){spReload=true;return;}   // كان يتجاهل التحديث إذا في تحميل جارٍ؛ هسه يعيد التحميل بعده
  spLoading=true;window.__spLastLoad=Date.now();
  try{
-  const q=supabaseClient.from('sponsored_orders').select('*').order('created_at',{ascending:false}).limit(1500);
+  const q=supabaseClient.from('sponsored_orders').select('*').order('created_at',{ascending:false}).limit(ecoOpt('sp')?500:1500);
   const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('انتهت مهلة الاتصال بقاعدة البيانات')),20000));
   const {data,error}=await Promise.race([q,timeout]);
   if(error) throw error;
@@ -11735,17 +11803,17 @@ async function loadNews(force){
  nwLoading=true;
  try{
   const cut=new Date();cut.setMonth(cut.getMonth()-1);
-  const pr=await supabaseClient.from('news_posts').select('*').gte('created_at',cut.toISOString()).order('created_at',{ascending:false}).limit(200);
+  const pr=await supabaseClient.from('news_posts').select('*').gte('created_at',cut.toISOString()).order('created_at',{ascending:false}).limit(ecoOpt('news')?50:200);
   if(pr.error)throw pr.error;
   const posts=pr.data||[];
   let comments=[];
   if(posts.length){
-   const cr=await supabaseClient.from('news_comments').select('*').in('post_id',posts.map(p=>p.id)).order('created_at',{ascending:true}).limit(3000);
+   const cr=await supabaseClient.from('news_comments').select('*').in('post_id',posts.map(p=>p.id)).order('created_at',{ascending:true}).limit(ecoOpt('news')?500:3000);
    if(cr.error)throw cr.error;
    comments=cr.data||[];
   }
   let reacts=[];
-  if(posts.length){try{const rr=await supabaseClient.from('news_reactions').select('post_id,user_id,user_name').in('post_id',posts.map(p=>p.id)).limit(5000);if(!rr.error)reacts=rr.data||[];}catch(_){}}
+  if(posts.length){try{const rr=await supabaseClient.from('news_reactions').select('post_id,user_id,user_name').in('post_id',posts.map(p=>p.id)).limit(ecoOpt('news')?1500:5000);if(!rr.error)reacts=rr.data||[];}catch(_){}}
   nwReacts={};reacts.forEach(r=>{(nwReacts[r.post_id]=nwReacts[r.post_id]||[]).push(r);});
   const sig=JSON.stringify([posts.map(p=>[p.id,p.updated_at,p.title,p.body,p.kind,p.pinned]),comments.map(c=>c.id),reacts.map(r=>r.post_id+':'+r.user_id)]);
   nwPosts=posts;nwComments={};
@@ -13739,5 +13807,7 @@ if(!dbOk&&mgr()&&!$('blMsg').textContent) msg('⚠️ تعذر قراءة الق
  setInterval(()=>{try{admFill();}catch(_){}},3000);
 })();
 </script>
+<div id="appVerBadge" dir="ltr" style="position:fixed;left:8px;bottom:6px;z-index:5;font-size:11px;line-height:1;opacity:.55;pointer-events:none;user-select:none;font-family:monospace"></div>
+<script>(function(){try{var m=document.querySelector('meta[name="app-build"]');var d=document.getElementById('appVerBadge');if(m&&d)d.textContent='v'+m.content;}catch(e){}})();</script>
 </body>
 </html>
